@@ -7,3 +7,8 @@
   loop:
     - apt-daily.timer
     - apt-daily-upgrade.timer
+
+- name: Reload the validated SSH server
+  ansible.builtin.systemd:
+    name: ssh.service
+    state: reloaded

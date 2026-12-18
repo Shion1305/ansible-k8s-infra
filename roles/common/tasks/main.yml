@@ -204,3 +204,7 @@
     - apt-daily-upgrade
   when: ansible_os_family == "Debian"
   notify: Reload systemd and restart apt timers
+
+- name: Enforce key-only SSH on selected hosts
+  ansible.builtin.import_tasks: ssh_key_only.yml
+  when: ssh_key_only_login | default(false) | bool

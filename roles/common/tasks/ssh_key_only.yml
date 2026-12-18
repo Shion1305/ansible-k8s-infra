@@ -1,0 +1,36 @@
+---
+- name: Read the active SSH authentication settings
+  ansible.builtin.command: /usr/sbin/sshd -T
+  register: common_sshd_before
+  check_mode: false
+  changed_when: false
+
+- name: Require SSH public-key authentication before disabling passwords
+  ansible.builtin.assert:
+    that: "'pubkeyauthentication yes' in common_sshd_before.stdout_lines"
+
+- name: Disable SSH password and keyboard-interactive authentication
+  ansible.builtin.copy:
+    dest: /etc/ssh/sshd_config.d/00-ansible-key-only.conf
+    content: |
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+    owner: root
+    group: root
+    mode: "0644"
+    validate: /usr/sbin/sshd -t -f %s
+  notify: Reload the validated SSH server
+
+- name: Read the effective SSH settings before reloading
+  ansible.builtin.command: /usr/sbin/sshd -T
+  register: common_sshd_after
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Require the intended SSH authentication settings
+  ansible.builtin.assert:
+    that:
+      - "'pubkeyauthentication yes' in common_sshd_after.stdout_lines"
+      - "'passwordauthentication no' in common_sshd_after.stdout_lines"
+      - "'kbdinteractiveauthentication no' in common_sshd_after.stdout_lines"
+  when: not ansible_check_mode
