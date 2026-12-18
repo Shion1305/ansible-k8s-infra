@@ -1,0 +1,15 @@
+---
+- name: Retire the Raspberry Pi 5 WireGuard peer
+  hosts: k8s:k8s-proxy:s2204:s2605:cm4
+  gather_facts: false
+  become: true
+  serial: 1
+
+  tasks:
+    - name: Remove the retired peer from disk and the running interface
+      ansible.builtin.script:
+        cmd: scripts/retire_raspi5_wireguard.py {{ wireguard_interface }} {{ '--check' if ansible_check_mode else '' }}
+        executable: python3
+      check_mode: false
+      register: retire_peer
+      changed_when: retire_peer.stdout | trim == 'change needed' or retire_peer.stdout | trim == 'removed'
