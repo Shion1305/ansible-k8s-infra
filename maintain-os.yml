@@ -113,6 +113,22 @@
               systemctl is-active --quiet containerd &&
               systemctl is-active --quiet wg-quick@wg0
 
+        - name: Read the kernel that actually booted
+          ansible.builtin.command: uname -r
+          register: os_kernel_after_reboot
+          changed_when: false
+
+        - name: Show the kernel before and after reboot
+          ansible.builtin.debug:
+            msg: >-
+              {{ inventory_hostname }} ran {{ ansible_facts.kernel }} before reboot
+              and is now running {{ os_kernel_after_reboot.stdout }}.
+
+        - name: Require the reviewed kernel if one was selected
+          ansible.builtin.assert:
+            that: os_kernel_after_reboot.stdout == os_expected_kernel
+          when: os_expected_kernel is defined
+
         - name: Wait for the node to become Ready
           ansible.builtin.command:
             argv: "{{ os_kubectl + ['wait', 'node/' + os_node, '--for=condition=Ready', '--timeout=120s'] }}"

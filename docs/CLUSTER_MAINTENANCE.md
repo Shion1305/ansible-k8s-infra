@@ -82,6 +82,8 @@ keep the 1.35 pin until they can pass the drain and recovery checks.
 Use the Ubuntu unattended-upgrades policy to preview or install security updates
 on one node at a time. Kubernetes packages must already be held. The reboot
 step requires the node to be cordoned and uses the Kubernetes eviction API.
+When rebooting to activate a kernel, pass `-e os_expected_kernel=<release>`.
+This catches a platform booting its previous kernel after a failed trial boot.
 
 ```bash
 uv run ansible-playbook -i inventory.yml maintain-os.yml --tags=os-preview --limit cm4
