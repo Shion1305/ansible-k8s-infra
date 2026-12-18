@@ -1,0 +1,191 @@
+---
+- name: Upgrade the single kubeadm control plane
+  hosts: control_plane
+  gather_facts: true
+  become: true
+  environment:
+    NEEDRESTART_MODE: l
+  vars:
+    kubeadm_target: "v{{ kubernetes_version.split('-')[0] }}"
+    kubeadm_node: "{{ ansible_facts.hostname }}"
+    kubeadm_kubectl:
+      - kubectl
+      - --kubeconfig=/etc/kubernetes/admin.conf
+      - --request-timeout=20s
+
+  pre_tasks:
+    - name: Require the sole control plane and a healthy API
+      tags: always
+      block:
+        - name: Verify the target is the sole control plane
+          ansible.builtin.assert:
+            that: groups['control_plane'] | length == 1
+
+        - name: Read the API version
+          ansible.builtin.command:
+            argv: "{{ kubeadm_kubectl + ['get', '--raw=/version'] }}"
+          register: kubeadm_version_live
+          check_mode: false
+          changed_when: false
+
+        - name: Read the Cilium rollout status
+          ansible.builtin.command:
+            argv: "{{ kubeadm_kubectl + ['-n', 'kube-system', 'get', 'daemonset', 'cilium', '-o', 'json'] }}"
+          register: kubeadm_cilium
+          check_mode: false
+          changed_when: false
+
+        - name: Require the active Cilium pin and a consecutive Kubernetes target
+          ansible.builtin.assert:
+            that:
+              - kubeadm_target.split('.')[0] == running_version.split('.')[0]
+              - ((kubeadm_target.split('.')[1] | int) - (running_version.split('.')[1] | int)) in [0, 1]
+              - cilium.status.desiredNumberScheduled | int > 0
+              - cilium.status.numberReady == cilium.status.desiredNumberScheduled
+              - cilium.status.updatedNumberScheduled == cilium.status.desiredNumberScheduled
+              - "'v' + cilium_chart_version in cilium_image"
+          vars:
+            running_version: "{{ (kubeadm_version_live.stdout | from_json).gitVersion }}"
+            cilium: "{{ kubeadm_cilium.stdout | from_json }}"
+            cilium_image: "{{ cilium.spec.template.spec.containers | selectattr('name', 'equalto', 'cilium-agent') | map(attribute='image') | first }}"
+
+  tasks:
+    - name: Install the pinned kubeadm and review its upgrade plan
+      tags: kubeadm-plan
+      block:
+        - name: Check the established Kubernetes repository keyring
+          ansible.builtin.stat:
+            path: /etc/apt/keyrings/kubernetes-apt-keyring.gpg
+          register: kubeadm_keyring
+
+        - name: Require the existing Kubernetes repository keyring
+          ansible.builtin.assert:
+            that: kubeadm_keyring.stat.isreg | default(false)
+
+        - name: Set the control-plane Kubernetes repository channel
+          ansible.builtin.copy:
+            dest: /etc/apt/sources.list.d/kubernetes.list
+            content: |
+              deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.gpg] https://pkgs.k8s.io/core:/stable:/{{ kubernetes_apt_channel }}/deb/ /
+            owner: root
+            group: root
+            mode: "0644"
+
+        - name: Refresh APT metadata
+          ansible.builtin.apt:
+            update_cache: true
+            lock_timeout: "{{ apt_lock_timeout }}"
+
+        - name: Install the reviewed kubeadm package
+          ansible.builtin.apt:
+            name: "kubeadm={{ kubernetes_version }}"
+            state: present
+            allow_change_held_packages: true
+            lock_timeout: "{{ apt_lock_timeout }}"
+
+        - name: Hold kubeadm
+          ansible.builtin.dpkg_selections:
+            name: kubeadm
+            selection: hold
+
+        - name: Generate the kubeadm upgrade plan
+          ansible.builtin.command: kubeadm upgrade plan {{ kubeadm_target }}
+          register: kubeadm_plan
+          changed_when: false
+          when: (kubeadm_version_live.stdout | from_json).gitVersion != kubeadm_target
+
+        - name: Display the kubeadm upgrade plan
+          ansible.builtin.debug:
+            var: kubeadm_plan.stdout_lines
+          when: kubeadm_plan.stdout_lines is defined
+
+    - name: Perform the reviewed control-plane upgrade
+      tags:
+        - never
+        - kubeadm-apply
+      block:
+        - name: Verify the off-node etcd snapshot is available
+          ansible.builtin.stat:
+            path: "{{ kubeadm_snapshot_file }}"
+          delegate_to: localhost
+          become: false
+          register: kubeadm_snapshot
+
+        - name: Require a nonempty off-node snapshot
+          ansible.builtin.assert:
+            that:
+              - kubeadm_snapshot.stat.isreg | default(false)
+              - kubeadm_snapshot.stat.size | default(0) | int > 0
+
+        - name: Record the control plane scheduling state
+          ansible.builtin.command:
+            argv: "{{ kubeadm_kubectl + ['get', 'node', kubeadm_node, '-o', 'json'] }}"
+          register: kubeadm_node_state
+          changed_when: false
+
+        - name: Cordon the control plane for maintenance
+          ansible.builtin.command:
+            argv: "{{ kubeadm_kubectl + ['cordon', kubeadm_node] }}"
+          register: kubeadm_cordon
+          changed_when: true
+          when: not ((kubeadm_node_state.stdout | from_json).spec.unschedulable | default(false))
+
+        - name: Drain the control plane through the eviction API
+          ansible.builtin.command:
+            argv: "{{ kubeadm_kubectl + ['drain', kubeadm_node, '--ignore-daemonsets', '--delete-emptydir-data', '--timeout=180s'] }}"
+          changed_when: true
+
+        - name: Upgrade the static control plane
+          ansible.builtin.command: kubeadm upgrade apply {{ kubeadm_target }} --yes
+          changed_when: true
+          when: (kubeadm_version_live.stdout | from_json).gitVersion != kubeadm_target
+
+        - name: Install the reviewed kubelet and kubectl packages
+          ansible.builtin.apt:
+            name:
+              - "kubelet={{ kubernetes_version }}"
+              - "kubectl={{ kubernetes_version }}"
+            state: present
+            allow_change_held_packages: true
+            lock_timeout: "{{ apt_lock_timeout }}"
+          notify: Restart upgraded kubelet
+
+        - name: Hold the Kubernetes packages
+          ansible.builtin.dpkg_selections:
+            name: "{{ item }}"
+            selection: hold
+          loop:
+            - kubelet
+            - kubectl
+
+        - name: Restart kubelet before checking readiness
+          ansible.builtin.meta: flush_handlers
+
+        - name: Wait for the kubelet patch and readiness
+          ansible.builtin.command:
+            argv: "{{ kubeadm_kubectl + ['wait', 'node/' + kubeadm_node, '--for=' + item, '--timeout=90s'] }}"
+          loop:
+            - "jsonpath={.status.nodeInfo.kubeletVersion}={{ kubeadm_target }}"
+            - condition=Ready
+          changed_when: false
+
+      always:
+        - name: Restore scheduling if this play cordoned the control plane
+          ansible.builtin.command:
+            argv: "{{ kubeadm_kubectl + ['uncordon', kubeadm_node] }}"
+          when:
+            - kubeadm_cordon is defined
+            - kubeadm_cordon.changed
+            - kubeadm_cordon is succeeded
+          register: kubeadm_uncordon
+          until: kubeadm_uncordon is succeeded
+          retries: 6
+          delay: 10
+          changed_when: true
+
+  handlers:
+    - name: Restart upgraded kubelet
+      ansible.builtin.systemd:
+        name: kubelet
+        daemon_reload: true
+        state: restarted

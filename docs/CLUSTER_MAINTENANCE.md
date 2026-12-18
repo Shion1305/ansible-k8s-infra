@@ -47,6 +47,21 @@ to change versions.
 4. Validate the complete cluster. Schedule the 1.36 upgrade as a subsequent
    rollout after checking the add-ons. Advance one minor version at a time.
 
+### Kubernetes 1.36 control plane
+
+The control-plane group pins `1.36.8-1.1`. The worker pin stays on 1.35
+during this stage. After the Cilium rollout, take and verify a fresh off-node
+etcd snapshot and review the package and drain plans.
+
+```bash
+uv run ansible-playbook -i inventory.yml upgrade-control-plane.yml --tags=kubeadm-plan
+uv run ansible-playbook -i inventory.yml upgrade-control-plane.yml --tags=kubeadm-apply \
+  -e kubeadm_snapshot_file=/path/to/verified/etcd.db
+```
+
+The apply phase respects the eviction API and disruption budgets. It restores
+scheduling only if it cordoned the node itself.
+
 ## OS packages and add-ons
 
 Refresh apt metadata on the selected host and review `apt-get -s upgrade`
