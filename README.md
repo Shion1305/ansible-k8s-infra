@@ -376,6 +376,11 @@ uv run ansible-playbook -i inventory.yml cilium-preflight.yml
 uv run ansible-playbook -i inventory.yml cilium.yml --tags=cilium-prerequisites
 ```
 
+When an ordered `cilium_upgrade_path` is present in inventory, use
+`-e cilium_chart_version=<version>` with the preflight, preview, and apply
+commands for each entry in order. Verify the agent, operator, Envoy, Relay,
+DNS, and Gateway health after each entry before starting the next.
+
 Review the server-side diff before applying. The former Argo CD Application
 must be removed before a live apply. If Kubernetes reports field ownership
 conflicts from the former manager, preview a takeover with
