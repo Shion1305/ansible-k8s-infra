@@ -11,11 +11,13 @@
   ansible.builtin.slurp:
     src: "/etc/wireguard/{{ wireguard_interface }}.conf"
   register: wireguard_config_content
+  no_log: true
   when: wireguard_config_stat.stat.exists
 
 - name: Parse existing peer configurations from WireGuard config
   ansible.builtin.set_fact:
     wireguard_existing_peers: "{{ wireguard_config_content.content | b64decode | parse_wireguard_peers }}"
+  no_log: true
   when: wireguard_config_stat.stat.exists
 
 - name: Initialize empty peer list if no config exists

@@ -148,3 +148,15 @@
       ansible.builtin.fail:
         msg: Follow docs/CLUSTER_MAINTENANCE.md for the ordered kubeadm upgrade procedure.
       run_once: true
+
+- name: Protect the WireGuard configuration directory
+  hosts: all
+  become: true
+  gather_facts: false
+  tags:
+    - never
+    - wireguard-permissions
+
+  tasks:
+    - name: Apply WireGuard directory permissions
+      ansible.builtin.import_tasks: roles/wireguard/tasks/protect_config_directory.yml

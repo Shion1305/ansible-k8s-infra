@@ -1,0 +1,8 @@
+---
+- name: Restrict access to the WireGuard configuration directory
+  ansible.builtin.file:
+    path: /etc/wireguard
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
