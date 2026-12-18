@@ -368,6 +368,14 @@ Helm and kubectl access to the inventory cluster.
 uv run ansible-playbook -i inventory.yml cilium.yml --check
 ```
 
+For a minor upgrade, run the standalone preflight and provision the chart
+namespace before reviewing the full diff:
+
+```bash
+uv run ansible-playbook -i inventory.yml cilium-preflight.yml
+uv run ansible-playbook -i inventory.yml cilium.yml --tags=cilium-prerequisites
+```
+
 Review the server-side diff before applying. The former Argo CD Application
 must be removed before a live apply. If Kubernetes reports field ownership
 conflicts from the former manager, preview a takeover with

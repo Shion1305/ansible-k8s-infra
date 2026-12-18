@@ -1,8 +1,48 @@
 ---
+- name: Provision the namespace required by the Cilium chart
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tags: cilium-prerequisites
+  vars:
+    cilium_kube_context: kubernetes-admin@kubernetes
+    cilium_namespace_manifest:
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: cilium-secrets
+        labels:
+          app.kubernetes.io/part-of: cilium
+    cilium_namespace_command:
+      - kubectl
+      - --context
+      - "{{ cilium_kube_context }}"
+
+  tasks:
+    - name: Provision the Cilium secrets namespace for charts that require it
+      when: cilium_chart_version is version('1.17.0', '>=')
+      block:
+        - name: Preview the secrets namespace
+          ansible.builtin.command:
+            argv: "{{ cilium_namespace_command + ['diff', '--server-side', '--field-manager=ansible-cilium', '-f', '-'] }}"
+            stdin: "{{ cilium_namespace_manifest | to_json }}"
+          register: cilium_namespace_diff
+          check_mode: false
+          changed_when: ansible_check_mode and cilium_namespace_diff.rc == 1
+          failed_when: cilium_namespace_diff.rc not in [0, 1]
+
+        - name: Apply the secrets namespace
+          ansible.builtin.command:
+            argv: "{{ cilium_namespace_command + ['apply', '--server-side', '--field-manager=ansible-cilium', '-f', '-'] }}"
+            stdin: "{{ cilium_namespace_manifest | to_json }}"
+          changed_when: true
+          when: not ansible_check_mode and cilium_namespace_diff.rc == 1
+
 - name: Manage the Cilium networking add-on
   hosts: localhost
   connection: local
   gather_facts: false
+  tags: cilium-resources
   vars:
     cilium_kube_context: kubernetes-admin@kubernetes
     cilium_force_conflicts: false
@@ -13,8 +53,6 @@
       - kubectl
       - --context
       - "{{ cilium_kube_context }}"
-      - --namespace
-      - kube-system
 
   tasks:
     - name: Check whether Argo CD still owns the Cilium application
@@ -38,7 +76,9 @@
 
     - name: Verify that the existing Hubble TLS Secrets are present
       ansible.builtin.command:
-        argv: "{{ cilium_kubectl + ['get', 'secret', 'cilium-ca', 'hubble-server-certs', 'hubble-relay-client-certs', '-o', 'name'] }}"
+        argv: >-
+          {{ cilium_kubectl + ['--namespace', 'kube-system', 'get', 'secret',
+             'cilium-ca', 'hubble-server-certs', 'hubble-relay-client-certs', '-o', 'name'] }}
       check_mode: false
       changed_when: false
 
@@ -48,17 +88,15 @@
           - helm
           - template
           - cilium
-          - cilium
-          - --repo
-          - https://helm.cilium.io
-          - --version
-          - "{{ cilium_chart_version }}"
+          - "https://helm.cilium.io/cilium-{{ cilium_chart_version }}.tgz"
           - --namespace
           - kube-system
           - --kube-version
           - "{{ (cilium_kube_version.stdout | from_json).serverVersion.gitVersion }}"
           - --values
           - "{{ playbook_dir }}/roles/cilium/files/values.yml"
+      environment:
+        HELM_REPOSITORY_CONFIG: /dev/null
       register: cilium_render
       check_mode: false
       changed_when: false
