@@ -1,0 +1,120 @@
+---
+- name: Maintain Ubuntu security packages on one selected node
+  hosts: all
+  become: true
+  gather_facts: true
+  environment:
+    NEEDRESTART_MODE: l
+    LC_ALL: C
+  vars:
+    os_control_plane: "{{ groups['control_plane'] | first }}"
+    os_kubectl:
+      - kubectl
+      - --kubeconfig=/etc/kubernetes/admin.conf
+      - --request-timeout=20s
+    os_node: "{{ ansible_facts.hostname }}"
+
+  pre_tasks:
+    - name: Require an explicit limit to one Ubuntu node
+      ansible.builtin.assert:
+        that:
+          - ansible_limit is defined
+          - ansible_play_hosts_all | length == 1
+          - ansible_facts.distribution == 'Ubuntu'
+      tags: always
+
+    - name: Read package holds
+      ansible.builtin.command: apt-mark showhold
+      register: os_held_packages
+      changed_when: false
+      check_mode: false
+      tags: always
+
+    - name: Require the Kubernetes packages to remain held
+      ansible.builtin.assert:
+        that:
+          - "['kubeadm', 'kubectl', 'kubelet'] | difference(os_held_packages.stdout_lines) | length == 0"
+      tags: always
+
+  tasks:
+    - name: Review the configured Ubuntu security updates
+      tags:
+        - os-preview
+        - os-patch
+      block:
+        - name: Refresh authenticated package indexes
+          ansible.builtin.apt:
+            update_cache: true
+            cache_valid_time: 900
+            lock_timeout: "{{ apt_lock_timeout }}"
+
+        - name: Simulate unattended security updates
+          ansible.builtin.command: unattended-upgrade --dry-run --debug
+          register: os_security_plan
+          changed_when: false
+          check_mode: false
+
+        - name: Show allowed origins and packages in the security update plan
+          ansible.builtin.debug:
+            msg: >-
+              {{ os_security_plan.stdout_lines
+                 | select('search', 'Allowed origins are:|Packages that will be upgraded:|No packages found that can be upgraded')
+                 | list }}
+
+    - name: Apply the reviewed unattended security updates
+      ansible.builtin.command: unattended-upgrade
+      when: os_security_plan.stdout_lines | select('search', 'Packages that will be upgraded:') | list | length > 0
+      changed_when: true
+      tags:
+        - never
+        - os-patch
+
+    - name: Read reboot-required marker
+      ansible.builtin.stat:
+        path: /run/reboot-required
+      register: os_reboot_required
+      tags: always
+
+    - name: Show whether a reboot is required
+      ansible.builtin.debug:
+        var: os_reboot_required.stat.exists
+      tags: always
+
+    - name: Reboot a drained node if a reboot is required
+      when:
+        - os_reboot_required.stat.exists
+        - not ansible_check_mode
+      tags:
+        - never
+        - os-reboot
+      block:
+        - name: Read the selected node scheduling state
+          ansible.builtin.command:
+            argv: "{{ os_kubectl + ['get', 'node', os_node, '-o', 'json'] }}"
+          register: os_node_state
+          delegate_to: "{{ os_control_plane }}"
+          changed_when: false
+
+        - name: Require the selected node to be cordoned
+          ansible.builtin.assert:
+            that: (os_node_state.stdout | from_json).spec.unschedulable | default(false)
+
+        - name: Drain through the Kubernetes eviction API
+          ansible.builtin.command:
+            argv: "{{ os_kubectl + ['drain', os_node, '--ignore-daemonsets', '--delete-emptydir-data', '--timeout=180s'] }}"
+          delegate_to: "{{ os_control_plane }}"
+          changed_when: true
+
+        - name: Reboot and wait for local services
+          ansible.builtin.reboot:
+            reboot_timeout: 600
+            test_command: >-
+              systemctl is-active --quiet kubelet &&
+              systemctl is-active --quiet containerd &&
+              systemctl is-active --quiet wg-quick@wg0
+
+        - name: Wait for the node to become Ready
+          ansible.builtin.command:
+            argv: "{{ os_kubectl + ['wait', 'node/' + os_node, '--for=condition=Ready', '--timeout=120s'] }}"
+          delegate_to: "{{ os_control_plane }}"
+          changed_when: false

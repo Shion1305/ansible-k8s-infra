@@ -79,6 +79,16 @@ keep the 1.35 pin until they can pass the drain and recovery checks.
 
 ## OS packages and add-ons
 
+Use the Ubuntu unattended-upgrades policy to preview or install security updates
+on one node at a time. Kubernetes packages must already be held. The reboot
+step requires the node to be cordoned and uses the Kubernetes eviction API.
+
+```bash
+uv run ansible-playbook -i inventory.yml maintain-os.yml --tags=os-preview --limit cm4
+uv run ansible-playbook -i inventory.yml maintain-os.yml --tags=os-patch --limit cm4
+uv run ansible-playbook -i inventory.yml maintain-os.yml --tags=os-reboot --limit cm4
+```
+
 Refresh apt metadata on the selected host and review `apt-get -s upgrade`
 and `apt-get -s dist-upgrade`. Review any proposed removals and packages
 withheld by the normal upgrade. Keep the Kubernetes packages held while patching
