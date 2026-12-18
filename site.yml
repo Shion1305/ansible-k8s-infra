@@ -6,8 +6,33 @@
   hosts: all
   become: true
   gather_facts: true
+  any_errors_fatal: true
 
   pre_tasks:
+    - name: Check for an existing kubeadm node
+      ansible.builtin.stat:
+        path: /etc/kubernetes/kubelet.conf
+      register: site_kubelet_config
+
+    - name: Verify Kubernetes package versions on joined nodes
+      when: site_kubelet_config.stat.exists
+      block:
+        - name: Read the installed package versions
+          ansible.builtin.package_facts:
+            manager: apt
+
+        - name: Require the reviewed kubeadm upgrade procedure for a version change
+          ansible.builtin.assert:
+            that:
+              - (ansible_facts.packages[item] | default([]) | map(attribute='version') | list) == [kubernetes_version]
+            fail_msg: >-
+              {{ inventory_hostname }} already belongs to the cluster.
+              Align {{ item }} with {{ kubernetes_version }} using docs/CLUSTER_MAINTENANCE.md before running site.yml.
+          loop:
+            - kubeadm
+            - kubectl
+            - kubelet
+
     # The canonical Kubernetes APT source is /etc/apt/sources.list.d/kubernetes.list
     # (managed by the kubernetes role via `filename: kubernetes`). Remove any
     # stray version-named or backup files so they can't pin an old channel or

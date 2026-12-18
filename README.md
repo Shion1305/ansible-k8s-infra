@@ -171,14 +171,11 @@ ansible all -i inventory.yml -m ping
 # Run maintenance playbook for common issues
 ansible-playbook -i inventory.yml maintenance.yml --tags=health-check
 
-# Clean CNI bridge interfaces (fixes connectivity issues)
-ansible-playbook -i inventory.yml maintenance.yml --tags=clean-cni
+# Clean CNI bridge interfaces on one worker during troubleshooting
+ansible-playbook -i inventory.yml maintenance.yml --tags=clean-cni --limit=worker-alias
 
 # Verify WireGuard status across all nodes
 ansible-playbook -i inventory.yml maintenance.yml --tags=wireguard-check
-
-# Update cluster components
-ansible-playbook -i inventory.yml maintenance.yml --tags=update
 ```
 
 ### Manual Status Checks
@@ -222,9 +219,11 @@ ansible-playbook -i inventory.yml site.yml --limit=cm4
 
 ```yaml
 # In inventory.yml
-kubernetes_version: "1.35.9-1.1"  # Update version (apt channel is derived from this)
+kubernetes_version: "1.35.12-1.1"  # Update version (apt channel is derived from this)
 ```
 
+For a joined node, complete the kubeadm procedure in the
+[maintenance runbook](docs/CLUSTER_MAINTENANCE.md) before running `site.yml`.
 Keep the exact Debian package version (including the `-1.1` revision) — `apt`
 needs an exact string and does not accept version globs. **Renovate** (see
 `renovate.json`) opens a PR for k8s **patch** bumps automatically, rewriting only
@@ -396,13 +395,8 @@ ansible control_plane -i inventory.yml -m shell -a "kubectl get pods --all-names
 
 ### Updates
 
-```bash
-# Update system packages
-ansible all -i inventory.yml -m apt -a "update_cache=yes upgrade=yes" -b
-
-# Restart services if needed
-ansible all -i inventory.yml -m systemd -a "name=kubelet state=restarted" -b
-```
+Follow the [cluster maintenance runbook](docs/CLUSTER_MAINTENANCE.md) for Kubernetes,
+OS packages, containerd, and GitOps-managed components.
 
 ## Troubleshooting
 
