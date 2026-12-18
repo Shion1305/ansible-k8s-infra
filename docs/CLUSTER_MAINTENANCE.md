@@ -62,6 +62,21 @@ uv run ansible-playbook -i inventory.yml upgrade-control-plane.yml --tags=kubead
 The apply phase respects the eviction API and disruption budgets. It restores
 scheduling only if it cordoned the node itself.
 
+### Kubernetes 1.36 worker rollout
+
+After verifying the 1.36 control plane and recovering the workloads it drained,
+upgrade one worker at a time. Start with `cm4` and `s2605`, which are already
+cordoned. The play verifies the API version, uses the eviction API, and
+preserves any existing cordon.
+
+```bash
+uv run ansible-playbook -i inventory.yml upgrade-worker.yml --limit cm4
+uv run ansible-playbook -i inventory.yml upgrade-worker.yml --limit s2605
+```
+
+Check node, Cilium, and storage health between runs. The remaining workers
+keep the 1.35 pin until they can pass the drain and recovery checks.
+
 ## OS packages and add-ons
 
 Refresh apt metadata on the selected host and review `apt-get -s upgrade`
