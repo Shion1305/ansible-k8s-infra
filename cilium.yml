@@ -67,6 +67,27 @@
         that: ansible_check_mode or cilium_argo_application.stdout | trim == ''
         fail_msg: Remove the Cilium Application from the GitOps repository before applying this playbook.
 
+    - name: Check the live Cilium version before applying resources
+      when: not ansible_check_mode
+      block:
+        - name: Read the live Cilium agent image
+          ansible.builtin.command:
+            argv: "{{ cilium_kubectl + ['--namespace', 'kube-system', 'get', 'daemonset', 'cilium', '-o', 'json'] }}"
+          register: cilium_current
+          changed_when: false
+
+        - name: Require a same-minor or adjacent-minor rollout
+          ansible.builtin.assert:
+            that:
+              - cilium_chart_version.split('.')[0] == (current.split('.')[0])
+              - ((cilium_chart_version.split('.')[1] | int) - (current.split('.')[1] | int)) | abs <= 1
+            fail_msg: Apply the declared Cilium upgrade path one minor version at a time.
+          vars:
+            image: >-
+              {{ (cilium_current.stdout | from_json).spec.template.spec.containers
+                 | selectattr('name', 'equalto', 'cilium-agent') | map(attribute='image') | first }}
+            current: "{{ image.split(':v') | last }}"
+
     - name: Read the Kubernetes API version
       ansible.builtin.command:
         argv: "{{ cilium_kubectl + ['version', '-o', 'json'] }}"
