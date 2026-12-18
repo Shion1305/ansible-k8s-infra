@@ -22,7 +22,7 @@ all:
         cm4:
           ansible_host: cm4
           ansible_user: shion
-          ansible_ssh_private_key_file: ~/.ssh/credentials/rasp-cm4
+          ansible_ssh_private_key_file: ~/.ssh/credentials/shion1305
           wireguard_ip: 10.130.5.65
           wireguard_zone: home-static
           architecture: arm64
