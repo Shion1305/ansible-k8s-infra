@@ -40,3 +40,10 @@ cni:
   exclusive: true
 
 policyEnforcementMode: default
+
+# TLS interception is unused. Keep Secret reads scoped to the policy-secret
+# namespace and disable the operator sync that requires cluster-wide reads.
+tls:
+  readSecretsOnlyFromSecretsNamespace: true
+  secretSync:
+    enabled: false
