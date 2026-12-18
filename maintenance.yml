@@ -209,3 +209,45 @@
         name: common
         tasks_from: ssh_key_only.yml
       when: ssh_key_only_login | default(false) | bool
+
+- name: Retire the redundant control-plane Certbot timer
+  hosts: control_plane
+  become: true
+  gather_facts: false
+  tags:
+    - never
+    - retire-legacy-certbot
+
+  tasks:
+    - name: Identify the local Certbot renewal configurations
+      ansible.builtin.find:
+        paths: /etc/letsencrypt/renewal
+        patterns: "*.conf"
+        file_type: file
+      register: maintenance_certbot_renewals
+
+    - name: Require that local renewals only cover the two Gateway hostnames
+      ansible.builtin.assert:
+        that: >-
+          maintenance_certbot_renewals.files | map(attribute='path') | map('basename')
+          | difference(['github-readme-stats.shion.dev.conf', 'k.shion1305.com.conf'])
+          | length == 0
+
+    - name: Stop retrying the obsolete local certificate renewals
+      ansible.builtin.systemd:
+        name: certbot.timer
+        enabled: false
+        state: stopped
+
+    # The systemd module has no read-only failure-state or reset-failed operation.
+    - name: Check for the old Certbot renewal failure  # noqa: command-instead-of-module
+      ansible.builtin.command: systemctl is-failed certbot.service
+      register: maintenance_certbot_failure
+      check_mode: false
+      changed_when: false
+      failed_when: maintenance_certbot_failure.rc not in [0, 1]
+
+    - name: Clear the old Certbot renewal failure
+      ansible.builtin.command: systemctl reset-failed certbot.service
+      when: maintenance_certbot_failure.rc == 0
+      changed_when: true
