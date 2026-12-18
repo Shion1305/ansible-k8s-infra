@@ -2,6 +2,8 @@
 all:
   children:
     control_plane:
+      vars:
+        kubernetes_version: "1.36.8-1.1"
       hosts:
         k8s:
           ansible_host: k8s.shion1305.com
