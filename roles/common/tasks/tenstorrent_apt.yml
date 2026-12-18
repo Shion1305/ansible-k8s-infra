@@ -1,0 +1,26 @@
+---
+- name: Ensure the APT keyring directory is present
+  ansible.builtin.file:
+    path: /etc/apt/keyrings
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the reviewed Tenstorrent repository signing key
+  ansible.builtin.get_url:
+    url: https://ppa.tenstorrent.com/tt-pkg-key.asc
+    checksum: sha256:488d78df2a65d098ac5ea982f30bd77a0cd12fd3f05e626aa57cb39debc0f509
+    dest: /etc/apt/keyrings/tt-pkg-key.asc
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Limit the Tenstorrent signing key to its own repository
+  ansible.builtin.copy:
+    dest: /etc/apt/sources.list.d/tenstorrent.list
+    content: |
+      deb [signed-by=/etc/apt/keyrings/tt-pkg-key.asc] https://ppa.tenstorrent.com/ubuntu/ {{ ansible_facts.distribution_release }} main
+    owner: root
+    group: root
+    mode: "0644"
