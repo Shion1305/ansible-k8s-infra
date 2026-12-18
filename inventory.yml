@@ -64,6 +64,7 @@ all:
           kubelet_eviction_hard: "memory.available<500Mi,nodefs.available<10%,imagefs.available<15%"
 
         s2605:
+          tenstorrent_apt_repository: true
           kubernetes_version: "1.36.8-1.1"
           ansible_host: s2605
           ansible_user: shion1305

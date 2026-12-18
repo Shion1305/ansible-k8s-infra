@@ -66,6 +66,10 @@
       failed_when: false
       when: ansible_os_family == "Debian"
 
+    - name: Configure Tenstorrent APT before refreshing package metadata
+      ansible.builtin.import_tasks: roles/common/tasks/tenstorrent_apt.yml
+      when: tenstorrent_apt_repository | default(false) | bool
+
     - name: Update apt cache (Debian/Ubuntu)
       ansible.builtin.apt:
         update_cache: true

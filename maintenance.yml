@@ -174,3 +174,23 @@
       ansible.builtin.import_role:
         name: firewall
         tasks_from: hubble-peer.yml
+
+- name: Refresh the Tenstorrent APT signing key and index
+  hosts: all
+  become: true
+  gather_facts: true
+  tags:
+    - never
+    - tenstorrent-apt
+
+  tasks:
+    - name: Repair the signed Tenstorrent APT source
+      when: tenstorrent_apt_repository | default(false) | bool
+      block:
+        - name: Configure Tenstorrent APT
+          ansible.builtin.import_tasks: roles/common/tasks/tenstorrent_apt.yml
+
+        - name: Refresh package indexes using authenticated repositories
+          ansible.builtin.apt:
+            update_cache: true
+            lock_timeout: "{{ apt_lock_timeout }}"
