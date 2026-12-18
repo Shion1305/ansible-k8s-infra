@@ -358,6 +358,23 @@ ansible control_plane -i inventory.yml -m shell -a "kubectl get nodes" -b --beco
 ansible control_plane -i inventory.yml -m shell -a "kubectl get pods --all-namespaces | grep -v Running" -b --become-user=ubuntu
 ```
 
+### Cilium
+
+The `cilium_chart_version` inventory pin and `roles/cilium/files/values.yml`
+define the Cilium chart and values. Run the playbook from a controller with
+Helm and kubectl access to the inventory cluster.
+
+```bash
+uv run ansible-playbook -i inventory.yml cilium.yml --check
+```
+
+Review the server-side diff before applying. The former Argo CD Application
+must be removed before a live apply. If Kubernetes reports field ownership
+conflicts from the former manager, preview a takeover with
+`-e cilium_force_conflicts=true` and review the exact diff. The playbook
+references the existing Hubble TLS Secrets and leaves their renewal to the
+certificate owner.
+
 ### Updates
 
 Follow the [cluster maintenance runbook](docs/CLUSTER_MAINTENANCE.md) for Kubernetes,

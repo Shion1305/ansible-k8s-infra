@@ -1,0 +1,95 @@
+---
+- name: Manage the Cilium networking add-on
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    cilium_kube_context: kubernetes-admin@kubernetes
+    cilium_force_conflicts: false
+    cilium_apply_options: >-
+      {{ ['--server-side', '--field-manager=ansible-cilium']
+         + (['--force-conflicts'] if cilium_force_conflicts | bool else []) }}
+    cilium_kubectl:
+      - kubectl
+      - --context
+      - "{{ cilium_kube_context }}"
+      - --namespace
+      - kube-system
+
+  tasks:
+    - name: Check whether Argo CD still owns the Cilium application
+      ansible.builtin.command:
+        argv: "{{ cilium_kubectl + ['--namespace', 'argocd', 'get', 'application.argoproj.io', 'cilium', '--ignore-not-found', '-o', 'name'] }}"
+      register: cilium_argo_application
+      check_mode: false
+      changed_when: false
+
+    - name: Require a single owner before applying Cilium changes
+      ansible.builtin.assert:
+        that: ansible_check_mode or cilium_argo_application.stdout | trim == ''
+        fail_msg: Remove the Cilium Application from the GitOps repository before applying this playbook.
+
+    - name: Read the Kubernetes API version
+      ansible.builtin.command:
+        argv: "{{ cilium_kubectl + ['version', '-o', 'json'] }}"
+      register: cilium_kube_version
+      check_mode: false
+      changed_when: false
+
+    - name: Verify that the existing Hubble TLS Secrets are present
+      ansible.builtin.command:
+        argv: "{{ cilium_kubectl + ['get', 'secret', 'cilium-ca', 'hubble-server-certs', 'hubble-relay-client-certs', '-o', 'name'] }}"
+      check_mode: false
+      changed_when: false
+
+    - name: Render the pinned Cilium chart locally
+      ansible.builtin.command:
+        argv:
+          - helm
+          - template
+          - cilium
+          - cilium
+          - --repo
+          - https://helm.cilium.io
+          - --version
+          - "{{ cilium_chart_version }}"
+          - --namespace
+          - kube-system
+          - --kube-version
+          - "{{ (cilium_kube_version.stdout | from_json).serverVersion.gitVersion }}"
+          - --values
+          - "{{ playbook_dir }}/roles/cilium/files/values.yml"
+      register: cilium_render
+      check_mode: false
+      changed_when: false
+      no_log: true
+
+    - name: Require a render that preserves Secret ownership
+      ansible.builtin.assert:
+        that:
+          - (cilium_objects | selectattr('kind', 'equalto', 'DaemonSet') | list | length) > 0
+          - (cilium_objects | selectattr('kind', 'equalto', 'Secret') | list | length) == 0
+        fail_msg: The render must include Cilium workloads and reference the existing Secrets.
+      vars:
+        cilium_objects: "{{ cilium_render.stdout | from_yaml_all | reject('none') | list }}"
+
+    - name: Compare the rendered resources with the live installation
+      ansible.builtin.command:
+        argv: "{{ cilium_kubectl + ['diff'] + cilium_apply_options + ['-f', '-'] }}"
+        stdin: "{{ cilium_render.stdout }}"
+      register: cilium_diff
+      check_mode: false
+      changed_when: ansible_check_mode and cilium_diff.rc == 1
+      failed_when: cilium_diff.rc not in [0, 1]
+
+    - name: Display the Cilium resource diff
+      ansible.builtin.debug:
+        var: cilium_diff.stdout_lines
+      when: cilium_diff.rc == 1
+
+    - name: Apply the rendered Cilium resources
+      ansible.builtin.command:
+        argv: "{{ cilium_kubectl + ['apply'] + cilium_apply_options + ['-f', '-'] }}"
+        stdin: "{{ cilium_render.stdout }}"
+      when: not ansible_check_mode and cilium_diff.rc == 1
+      changed_when: true
