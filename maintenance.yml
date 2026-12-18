@@ -160,3 +160,17 @@
   tasks:
     - name: Apply WireGuard directory permissions
       ansible.builtin.import_tasks: roles/wireguard/tasks/protect_config_directory.yml
+
+- name: Allow Hubble peer traffic
+  hosts: all
+  become: true
+  gather_facts: false
+  tags:
+    - never
+    - hubble-peer-firewall
+
+  tasks:
+    - name: Apply the Hubble peer firewall rule
+      ansible.builtin.import_role:
+        name: firewall
+        tasks_from: hubble-peer.yml
