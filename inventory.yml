@@ -46,6 +46,7 @@ all:
           kubelet_eviction_hard: "memory.available<300Mi,nodefs.available<10%,imagefs.available<15%"
 
         s2204:
+          ssh_key_only_login: true
           ansible_host: s2204
           ansible_user: shion
           ansible_ssh_private_key_file: ~/.ssh/credentials/shion1305
@@ -64,6 +65,7 @@ all:
           kubelet_eviction_hard: "memory.available<500Mi,nodefs.available<10%,imagefs.available<15%"
 
         s2605:
+          ssh_key_only_login: true
           tenstorrent_apt_repository: true
           kubernetes_version: "1.36.8-1.1"
           ansible_host: s2605

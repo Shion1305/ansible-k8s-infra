@@ -194,3 +194,18 @@
           ansible.builtin.apt:
             update_cache: true
             lock_timeout: "{{ apt_lock_timeout }}"
+
+- name: Disable password-based SSH on selected hosts
+  hosts: all
+  become: true
+  gather_facts: false
+  tags:
+    - never
+    - ssh-key-only
+
+  tasks:
+    - name: Enforce key-only SSH
+      ansible.builtin.import_role:
+        name: common
+        tasks_from: ssh_key_only.yml
+      when: ssh_key_only_login | default(false) | bool
