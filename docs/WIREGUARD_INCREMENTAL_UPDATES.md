@@ -135,13 +135,8 @@ ansible-playbook -i inventory.yml site.yml --tags=wireguard --limit=cm4 -e "wire
 ansible-playbook -i inventory.yml site.yml --tags=wireguard --limit=control_plane -e "wireguard_dry_run=true"
 ```
 
-**Dry-run mode will:**
-- Generate config to `/tmp/wg0.conf.preview` on each node
-- Display a diff showing what would change
-- Show peer count changes
-- NOT modify actual configuration
-- NOT restart WireGuard service
-- Provide commands to review the preview file
+Dry-run renders a redacted preview in memory and reports the current and proposed
+peer counts. For an unconfigured host, install `wireguard-tools` before previewing.
 
 ### Partial Worker Deployment
 
@@ -200,62 +195,11 @@ Dry-run mode allows you to preview WireGuard configuration changes before applyi
 - Previewing changes before production deployment
 - Debugging configuration issues
 
-### How Dry-Run Works
+### Reviewing a Preview
 
-1. **Generates Preview**: Creates configuration to `/tmp/wg0.conf.preview` on target host
-2. **Shows Diff**: Displays unified diff comparing current vs. preview config
-3. **Provides Summary**: Shows peer counts and changes
-4. **No Side Effects**: Does not modify actual config or restart services
-
-### Dry-Run Output Example
-
-```
-==========================================
-DRY-RUN MODE: WireGuard Configuration Preview
-==========================================
-Comparing with existing configuration
-
---- Current Config
-+++ Preview Config
-@@ -10,6 +10,10 @@
- PublicKey = xyz123...
- AllowedIPs = 10.130.5.3/32
-
-+[Peer]
-+# k8s-proxy
-+PublicKey = abc789...
-+AllowedIPs = 10.130.5.21/32
-+
-
-==========================================
-DRY-RUN SUMMARY
-==========================================
-Node: k8s
-Preview file: /tmp/wg0.conf.preview
-Target file: /etc/wireguard/wg0.conf
-Status: UPDATE EXISTING
-Current peers: 2
-Preview peers: 3
-Change: +1 peer(s)
-
-To apply this configuration, run without -e wireguard_dry_run=true
-==========================================
-```
-
-### Reviewing Preview Files
-
-After dry-run, you can manually inspect the preview files:
-
-```bash
-# View preview on control plane
-ssh k8s.shion1305.com 'sudo cat /tmp/wg0.conf.preview'
-
-# Compare with diff tool
-ssh k8s.shion1305.com 'sudo diff -u /etc/wireguard/wg0.conf /tmp/wg0.conf.preview'
-
-# Side-by-side comparison
-ssh k8s.shion1305.com 'sudo diff -y /etc/wireguard/wg0.conf /tmp/wg0.conf.preview | less'
-```
+Review the peer addresses, endpoints, and counts in the Ansible output. Private
+keys and preshared keys are redacted. The preview uses the existing identity
+when it is available and generates a temporary identity in memory for a new host.
 
 ### Workflow: Dry-Run → Review → Apply
 
@@ -263,8 +207,7 @@ ssh k8s.shion1305.com 'sudo diff -y /etc/wireguard/wg0.conf /tmp/wg0.conf.previe
 # Step 1: Preview changes with dry-run
 ansible-playbook -i inventory.yml site.yml --tags=wireguard --limit=cm4 -e "wireguard_dry_run=true"
 
-# Step 2: Review output and preview files
-# (check diff output, peer counts, etc.)
+# Step 2: Review the redacted configuration and peer counts
 
 # Step 3: Apply changes if satisfied
 ansible-playbook -i inventory.yml site.yml --tags=wireguard --limit=cm4

@@ -84,7 +84,6 @@
         mode: "0755"
       loop: # Ensure these directories exist on all nodes
         - /opt/cni/bin
-        - /etc/wireguard
         - /etc/kubernetes
 
   roles:
@@ -98,12 +97,17 @@
   tags: wireguard
 
   tasks:
+    - name: Protect WireGuard configuration files
+      ansible.builtin.import_tasks: roles/wireguard/tasks/protect_config_directory.yml
+      when: not (wireguard_dry_run | default(false) | bool)
+
     - name: Install WireGuard
       ansible.builtin.package:
         name:
           - wireguard
           - wireguard-tools
         state: present
+      when: not (wireguard_dry_run | default(false) | bool)
 
     # Generate the keypair once, persist it, and load it into facts. Keys are no
     # longer regenerated every run, so wg0.conf renders identically on a
@@ -140,6 +144,8 @@
         mode: "0600"
         backup: true
       notify: Restart WireGuard
+      diff: false
+      no_log: true
       when: not (wireguard_dry_run | default(false) | bool)
 
     - name: Enable and start WireGuard service
@@ -154,6 +160,7 @@
     - name: Configure host firewall (UFW)
       ansible.builtin.include_role:
         name: firewall
+      when: not (wireguard_dry_run | default(false) | bool)
 
     # Flush handlers to ensure WireGuard service is restarted with new config
     - name: Flush handlers to apply WireGuard configuration
