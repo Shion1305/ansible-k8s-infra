@@ -1,0 +1,6 @@
+---
+- name: Manage the Tetragon pilot worker
+  ansible.builtin.import_playbook: playbooks/runtime-sensor-pilot-node.yml
+  vars:
+    runtime_sensor: tetragon
+    runtime_sensor_pilot_action: "{{ tetragon_pilot_action | default('preflight') }}"
