@@ -1,0 +1,145 @@
+---
+- name: Verify and manage opt-in for a runtime sensor on the pilot worker
+  hosts: s2605
+  gather_facts: false
+  become: true
+  vars:
+    runtime_sensor_pilot_node: shion-ubuntu-2605
+    runtime_sensor_pilot_label: "node-restriction.kubernetes.io/{{ runtime_sensor }}-pilot"
+    runtime_sensor_pilot_registered_node: "{{ runtime_sensor_pilot_registration.stdout | from_json }}"
+    runtime_sensor_pilot_control_plane: "{{ groups['control_plane'] | first }}"
+    runtime_sensor_pilot_kubectl:
+      - kubectl
+      - --kubeconfig=/etc/kubernetes/admin.conf
+      - --request-timeout=20s
+
+  pre_tasks:
+    - name: Require the single explicitly selected pilot worker
+      ansible.builtin.assert:
+        that:
+          - ansible_limit | default('') == inventory_hostname
+          - groups['control_plane'] | length == 1
+          - runtime_sensor in ['falco', 'tetragon']
+          - runtime_sensor_pilot_action in ['preflight', 'enable', 'disable']
+
+    - name: Read the pilot node registration
+      ansible.builtin.command:
+        argv: "{{ runtime_sensor_pilot_kubectl + ['get', 'node', runtime_sensor_pilot_node, '-o', 'json'] }}"
+      delegate_to: "{{ runtime_sensor_pilot_control_plane }}"
+      register: runtime_sensor_pilot_registration
+      changed_when: false
+      check_mode: false
+
+    - name: Verify the selected node matches the inventory worker
+      ansible.builtin.assert:
+        that:
+          - wireguard_ip in (runtime_sensor_pilot_registered_node.status.addresses | selectattr('type', 'equalto', 'InternalIP') | map(attribute='address'))
+          - runtime_sensor_pilot_registered_node.status.nodeInfo.operatingSystem == 'linux'
+          - runtime_sensor_pilot_registered_node.status.nodeInfo.architecture == 'amd64'
+          - "'node-role.kubernetes.io/control-plane' not in runtime_sensor_pilot_registered_node.metadata.labels"
+
+  tasks:
+    - name: Verify the worker supports the modern eBPF probe
+      when: runtime_sensor_pilot_action in ['preflight', 'enable']
+      block:
+        - name: Require the pilot node to be Ready
+          ansible.builtin.assert:
+            that: >-
+              runtime_sensor_pilot_registered_node.status.conditions
+              | selectattr('type', 'equalto', 'Ready')
+              | selectattr('status', 'equalto', 'True')
+              | list | length == 1
+
+        - name: Check for the running kernel's BTF data
+          ansible.builtin.stat:
+            path: /sys/kernel/btf/vmlinux
+          register: runtime_sensor_pilot_btf
+
+        - name: Probe for native tracing and ring-buffer support
+          ansible.builtin.command: bpftool feature probe kernel
+          register: runtime_sensor_pilot_features
+          changed_when: false
+          check_mode: false
+
+        - name: Require BTF, tracing programs, and a BPF ring buffer
+          ansible.builtin.assert:
+            that:
+              - runtime_sensor_pilot_btf.stat.exists | default(false)
+              - "'program_type tracing is available' in runtime_sensor_pilot_features.stdout"
+              - "'map_type ringbuf is available' in runtime_sensor_pilot_features.stdout"
+
+    - name: Verify Tetragon host prerequisites
+      when:
+        - runtime_sensor == 'tetragon'
+        - runtime_sensor_pilot_action in ['preflight', 'enable']
+      block:
+        - name: Read the bpffs mount type
+          ansible.builtin.command: findmnt -n -o FSTYPE --mountpoint /sys/fs/bpf
+          register: runtime_sensor_pilot_bpffs
+          changed_when: false
+          check_mode: false
+
+        - name: Check the kernel symbols for the two canary probes
+          ansible.builtin.command:
+            argv:
+              - awk
+              - '$3 == "security_file_permission" || $3 == "tcp_connect" { print $3 }'
+              - /proc/kallsyms
+          register: runtime_sensor_pilot_symbols
+          changed_when: false
+          check_mode: false
+
+        - name: Inspect the host listeners for Tetragon metrics and health
+          ansible.builtin.command:
+            argv:
+              - ss
+              - -H
+              - -ltnp
+              - "sport = :2112 or sport = :6789"
+          register: runtime_sensor_pilot_listeners
+          changed_when: false
+          check_mode: false
+
+        - name: Require an installed bpffs mount, the two kprobes, and available Tetragon ports
+          ansible.builtin.assert:
+            that:
+              - runtime_sensor_pilot_bpffs.stdout | trim == 'bpf'
+              - "'program_type kprobe is available' in runtime_sensor_pilot_features.stdout"
+              - "['security_file_permission', 'tcp_connect'] | difference(runtime_sensor_pilot_symbols.stdout_lines) | length == 0"
+              - runtime_sensor_pilot_listeners.stdout_lines | reject('search', 'users:.*tetragon') | list | length == 0
+
+    - name: Look for an existing label for this sensor
+      ansible.builtin.command:
+        argv: "{{ runtime_sensor_pilot_kubectl + ['get', 'nodes', '-l', runtime_sensor_pilot_label, '-o', 'name'] }}"
+      delegate_to: "{{ runtime_sensor_pilot_control_plane }}"
+      register: runtime_sensor_pilot_labeled_nodes
+      changed_when: false
+      check_mode: false
+      when: runtime_sensor_pilot_action in ['preflight', 'enable']
+
+    - name: Require that the only eligible node is the pilot worker
+      ansible.builtin.assert:
+        that: runtime_sensor_pilot_labeled_nodes.stdout_lines | difference(['node/' + runtime_sensor_pilot_node]) | length == 0
+      when: runtime_sensor_pilot_action in ['preflight', 'enable']
+
+    - name: Enable the runtime sensor on this node
+      ansible.builtin.command:
+        argv: >-
+          {{ runtime_sensor_pilot_kubectl + ['label', 'node', runtime_sensor_pilot_node, runtime_sensor_pilot_label + '=true',
+          '--overwrite', '--resource-version=' + runtime_sensor_pilot_registered_node.metadata.resourceVersion] }}
+      delegate_to: "{{ runtime_sensor_pilot_control_plane }}"
+      changed_when: true
+      when:
+        - runtime_sensor_pilot_action == 'enable'
+        - runtime_sensor_pilot_registered_node.metadata.labels.get(runtime_sensor_pilot_label) != 'true'
+
+    - name: Remove pilot opt-in without changing the node cordon
+      ansible.builtin.command:
+        argv: >-
+          {{ runtime_sensor_pilot_kubectl + ['label', 'node', runtime_sensor_pilot_node, runtime_sensor_pilot_label + '-',
+          '--resource-version=' + runtime_sensor_pilot_registered_node.metadata.resourceVersion] }}
+      delegate_to: "{{ runtime_sensor_pilot_control_plane }}"
+      changed_when: true
+      when:
+        - runtime_sensor_pilot_action == 'disable'
+        - runtime_sensor_pilot_label in runtime_sensor_pilot_registered_node.metadata.labels
