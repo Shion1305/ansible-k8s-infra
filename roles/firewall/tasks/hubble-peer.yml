@@ -1,0 +1,10 @@
+---
+- name: Allow pod traffic to the node Hubble listener
+  community.general.ufw:
+    rule: allow
+    direction: in
+    proto: tcp
+    from_ip: "{{ pod_network_cidr }}"
+    to_ip: "{{ wireguard_ip }}"
+    to_port: "4244"
+    comment: Hubble peers from Kubernetes pods

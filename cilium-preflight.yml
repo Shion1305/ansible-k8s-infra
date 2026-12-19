@@ -1,0 +1,117 @@
+---
+- name: Run the Cilium minor-upgrade preflight
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    cilium_kube_context: kubernetes-admin@kubernetes
+    cilium_kubectl:
+      - kubectl
+      - --context
+      - "{{ cilium_kube_context }}"
+      - --namespace
+      - kube-system
+    cilium_preflight_objects:
+      - ClusterRole/cilium-pre-flight
+      - ClusterRoleBinding/cilium-pre-flight
+      - DaemonSet/cilium-pre-flight-check
+      - Deployment/cilium-pre-flight-check
+      - ServiceAccount/cilium-pre-flight
+
+  tasks:
+    - name: Read the running Cilium DaemonSet
+      ansible.builtin.command:
+        argv: "{{ cilium_kubectl + ['get', 'daemonset', 'cilium', '-o', 'json'] }}"
+      register: cilium_preflight_current
+      check_mode: false
+      changed_when: false
+
+    - name: Require a healthy Cilium DaemonSet and a consecutive minor target
+      ansible.builtin.assert:
+        that:
+          - current.status.desiredNumberScheduled | int > 0
+          - current.status.numberReady == current.status.desiredNumberScheduled
+          - current.status.updatedNumberScheduled == current.status.desiredNumberScheduled
+          - cilium_chart_version.split('.')[0] == current_major
+          - (cilium_chart_version.split('.')[1] | int) == (current_minor | int) + 1
+        fail_msg: Cilium preflight requires a healthy installation and the next minor chart version.
+      vars:
+        current: "{{ cilium_preflight_current.stdout | from_json }}"
+        image: "{{ current.spec.template.spec.containers | selectattr('name', 'equalto', 'cilium-agent') | map(attribute='image') | first }}"
+        current_major: "{{ image | split(':v') | last | split('.') | first }}"
+        current_minor: "{{ (image | split(':v') | last | split('.'))[1] }}"
+
+    - name: Render the standalone Cilium preflight resources
+      ansible.builtin.command:
+        argv:
+          - helm
+          - template
+          - cilium-preflight
+          - "https://helm.cilium.io/cilium-{{ cilium_chart_version }}.tgz"
+          - --namespace
+          - kube-system
+          - --values
+          - "{{ playbook_dir }}/roles/cilium/files/values.yml"
+          - --set
+          - preflight.enabled=true,agent=false,operator.enabled=false,hubble.enabled=false,hubble.relay.enabled=false,envoy.enabled=false
+      environment:
+        HELM_REPOSITORY_CONFIG: /dev/null
+      register: cilium_preflight_render
+      check_mode: false
+      changed_when: false
+
+    - name: Verify that the render contains only standalone preflight objects
+      ansible.builtin.assert:
+        that: (rendered_objects | sort) == (cilium_preflight_objects | sort)
+      vars:
+        rendered: "{{ cilium_preflight_render.stdout | from_yaml_all | reject('none') | list }}"
+        rendered_objects: "{{ rendered | map(attribute='kind') | zip(rendered | map(attribute='metadata.name')) | map('join', '/') | list }}"
+
+    - name: Check for an existing preflight
+      ansible.builtin.command:
+        argv: "{{ cilium_kubectl + ['get', '--ignore-not-found', '-f', '-', '-o', 'name'] }}"
+        stdin: "{{ cilium_preflight_render.stdout }}"
+      register: cilium_preflight_existing
+      check_mode: false
+      changed_when: false
+
+    - name: Require the preflight object names to be available
+      ansible.builtin.assert:
+        that: cilium_preflight_existing.stdout | trim == ''
+        fail_msg: An existing Cilium preflight uses these object names.
+
+    - name: Run and clean up the Cilium preflight
+      when: not ansible_check_mode
+      block:
+        - name: Create the Cilium preflight objects
+          ansible.builtin.command:
+            argv: "{{ cilium_kubectl + ['create', '-f', '-'] }}"
+            stdin: "{{ cilium_preflight_render.stdout }}"
+          changed_when: true
+
+        - name: Wait for preflight DaemonSet and Deployment readiness
+          ansible.builtin.command:
+            argv: "{{ cilium_kubectl + ['rollout', 'status', item, '--timeout=300s'] }}"
+          loop:
+            - daemonset/cilium-pre-flight-check
+            - deployment/cilium-pre-flight-check
+          changed_when: false
+
+        - name: Read the preflight node coverage
+          ansible.builtin.command:
+            argv: "{{ cilium_kubectl + ['get', 'daemonset', 'cilium-pre-flight-check', '-o', 'json'] }}"
+          register: cilium_preflight_coverage
+          changed_when: false
+
+        - name: Confirm preflight coverage matches the live Cilium agents
+          ansible.builtin.assert:
+            that: >-
+              (cilium_preflight_coverage.stdout | from_json).status.numberReady
+              == (cilium_preflight_current.stdout | from_json).status.desiredNumberScheduled
+      always:
+        - name: Delete the standalone preflight resources
+          ansible.builtin.command:
+            argv: "{{ cilium_kubectl + ['delete', '--ignore-not-found', '--timeout=60s', '-f', '-'] }}"
+            stdin: "{{ cilium_preflight_render.stdout }}"
+          register: cilium_preflight_cleanup
+          changed_when: "'deleted' in cilium_preflight_cleanup.stdout"

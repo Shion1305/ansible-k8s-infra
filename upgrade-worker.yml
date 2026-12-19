@@ -1,0 +1,157 @@
+---
+- name: Upgrade one selected kubeadm worker
+  hosts: workers
+  gather_facts: true
+  become: true
+  environment:
+    NEEDRESTART_MODE: l
+  vars:
+    worker_node: "{{ ansible_facts.hostname }}"
+    worker_target: "v{{ kubernetes_version.split('-')[0] }}"
+    worker_control_plane: "{{ groups['control_plane'] | first }}"
+    worker_kubectl:
+      - kubectl
+      - --kubeconfig=/etc/kubernetes/admin.conf
+      - --request-timeout=20s
+
+  pre_tasks:
+    - name: Require an explicit limit to a single worker
+      ansible.builtin.assert:
+        that:
+          - ansible_limit is defined
+          - ansible_play_hosts_all | length == 1
+          - groups['control_plane'] | length == 1
+
+    - name: Read the API version
+      ansible.builtin.command:
+        argv: "{{ worker_kubectl + ['get', '--raw=/version'] }}"
+      delegate_to: "{{ worker_control_plane }}"
+      register: worker_api
+      check_mode: false
+      changed_when: false
+
+    - name: Read the worker registration
+      ansible.builtin.command:
+        argv: "{{ worker_kubectl + ['get', 'node', worker_node, '-o', 'json'] }}"
+      delegate_to: "{{ worker_control_plane }}"
+      register: worker_node_state
+      check_mode: false
+      changed_when: false
+
+    - name: Require a healthy worker and an API already on the target version
+      ansible.builtin.assert:
+        that:
+          - (worker_api.stdout | from_json).gitVersion == worker_target
+          - running_version.split('.')[0] == worker_target.split('.')[0]
+          - ((worker_target.split('.')[1] | int) - (running_version.split('.')[1] | int)) in [0, 1]
+          - (node_status.conditions | selectattr('type', 'equalto', 'Ready') | map(attribute='status') | first) == 'True'
+      vars:
+        node_status: "{{ (worker_node_state.stdout | from_json).status }}"
+        running_version: "{{ node_status.nodeInfo.kubeletVersion }}"
+
+  tasks:
+    - name: Upgrade the drained worker and restore its scheduling state
+      when: not ansible_check_mode
+      block:
+        - name: Cordon the worker if it was schedulable
+          ansible.builtin.command:
+            argv: "{{ worker_kubectl + ['cordon', worker_node] }}"
+          delegate_to: "{{ worker_control_plane }}"
+          register: worker_cordon
+          changed_when: true
+          when: not ((worker_node_state.stdout | from_json).spec.unschedulable | default(false))
+
+        - name: Drain the worker through the eviction API
+          ansible.builtin.command:
+            argv: "{{ worker_kubectl + ['drain', worker_node, '--ignore-daemonsets', '--delete-emptydir-data', '--timeout=180s'] }}"
+          delegate_to: "{{ worker_control_plane }}"
+          changed_when: true
+
+        - name: Check the existing Kubernetes repository keyring
+          ansible.builtin.stat:
+            path: /etc/apt/keyrings/kubernetes-apt-keyring.gpg
+          register: worker_keyring
+
+        - name: Require the established Kubernetes repository keyring
+          ansible.builtin.assert:
+            that: worker_keyring.stat.isreg | default(false)
+
+        - name: Set the worker Kubernetes repository channel
+          ansible.builtin.copy:
+            dest: /etc/apt/sources.list.d/kubernetes.list
+            content: |
+              deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.gpg] https://pkgs.k8s.io/core:/stable:/{{ kubernetes_apt_channel }}/deb/ /
+            owner: root
+            group: root
+            mode: "0644"
+
+        - name: Refresh APT metadata
+          ansible.builtin.apt:
+            update_cache: true
+            lock_timeout: "{{ apt_lock_timeout }}"
+
+        - name: Install the pinned kubeadm package
+          ansible.builtin.apt:
+            name: "kubeadm={{ kubernetes_version }}"
+            state: present
+            allow_change_held_packages: true
+            lock_timeout: "{{ apt_lock_timeout }}"
+
+        - name: Update the worker kubeadm configuration
+          ansible.builtin.command: kubeadm upgrade node
+          changed_when: true
+          when: (worker_node_state.stdout | from_json).status.nodeInfo.kubeletVersion != worker_target
+          notify: Restart upgraded worker kubelet
+
+        - name: Install the pinned kubelet and kubectl packages
+          ansible.builtin.apt:
+            name:
+              - "kubelet={{ kubernetes_version }}"
+              - "kubectl={{ kubernetes_version }}"
+            state: present
+            allow_change_held_packages: true
+            lock_timeout: "{{ apt_lock_timeout }}"
+          notify: Restart upgraded worker kubelet
+
+        - name: Hold the selected Kubernetes packages
+          ansible.builtin.dpkg_selections:
+            name: "{{ item }}"
+            selection: hold
+          loop:
+            - kubeadm
+            - kubelet
+            - kubectl
+
+        - name: Restart the kubelet before checking readiness
+          ansible.builtin.meta: flush_handlers
+
+        - name: Wait for the target kubelet and worker readiness
+          ansible.builtin.command:
+            argv: "{{ worker_kubectl + ['wait', 'node/' + worker_node, '--for=' + item, '--timeout=90s'] }}"
+          delegate_to: "{{ worker_control_plane }}"
+          loop:
+            - "jsonpath={.status.nodeInfo.kubeletVersion}={{ worker_target }}"
+            - condition=Ready
+          changed_when: false
+
+      always:
+        - name: Restore scheduling if this play cordoned the worker
+          ansible.builtin.command:
+            argv: "{{ worker_kubectl + ['uncordon', worker_node] }}"
+          delegate_to: "{{ worker_control_plane }}"
+          when:
+            - worker_cordon is defined
+            - worker_cordon.changed
+            - worker_cordon is succeeded
+          register: worker_uncordon
+          until: worker_uncordon is succeeded
+          retries: 6
+          delay: 10
+          changed_when: true
+
+  handlers:
+    - name: Restart upgraded worker kubelet
+      ansible.builtin.systemd:
+        name: kubelet
+        daemon_reload: true
+        state: restarted

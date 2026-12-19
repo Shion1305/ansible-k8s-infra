@@ -6,8 +6,33 @@
   hosts: all
   become: true
   gather_facts: true
+  any_errors_fatal: true
 
   pre_tasks:
+    - name: Check for an existing kubeadm node
+      ansible.builtin.stat:
+        path: /etc/kubernetes/kubelet.conf
+      register: site_kubelet_config
+
+    - name: Verify Kubernetes package versions on joined nodes
+      when: site_kubelet_config.stat.exists
+      block:
+        - name: Read the installed package versions
+          ansible.builtin.package_facts:
+            manager: apt
+
+        - name: Require the reviewed kubeadm upgrade procedure for a version change
+          ansible.builtin.assert:
+            that:
+              - (ansible_facts.packages[item] | default([]) | map(attribute='version') | list) == [kubernetes_version]
+            fail_msg: >-
+              {{ inventory_hostname }} already belongs to the cluster.
+              Align {{ item }} with {{ kubernetes_version }} using docs/CLUSTER_MAINTENANCE.md before running site.yml.
+          loop:
+            - kubeadm
+            - kubectl
+            - kubelet
+
     # The canonical Kubernetes APT source is /etc/apt/sources.list.d/kubernetes.list
     # (managed by the kubernetes role via `filename: kubernetes`). Remove any
     # stray version-named or backup files so they can't pin an old channel or
@@ -41,6 +66,10 @@
       failed_when: false
       when: ansible_os_family == "Debian"
 
+    - name: Configure Tenstorrent APT before refreshing package metadata
+      ansible.builtin.import_tasks: roles/common/tasks/tenstorrent_apt.yml
+      when: tenstorrent_apt_repository | default(false) | bool
+
     - name: Update apt cache (Debian/Ubuntu)
       ansible.builtin.apt:
         update_cache: true
@@ -59,7 +88,6 @@
         mode: "0755"
       loop: # Ensure these directories exist on all nodes
         - /opt/cni/bin
-        - /etc/wireguard
         - /etc/kubernetes
 
   roles:
@@ -73,12 +101,17 @@
   tags: wireguard
 
   tasks:
+    - name: Protect WireGuard configuration files
+      ansible.builtin.import_tasks: roles/wireguard/tasks/protect_config_directory.yml
+      when: not (wireguard_dry_run | default(false) | bool)
+
     - name: Install WireGuard
       ansible.builtin.package:
         name:
           - wireguard
           - wireguard-tools
         state: present
+      when: not (wireguard_dry_run | default(false) | bool)
 
     # Generate the keypair once, persist it, and load it into facts. Keys are no
     # longer regenerated every run, so wg0.conf renders identically on a
@@ -115,6 +148,8 @@
         mode: "0600"
         backup: true
       notify: Restart WireGuard
+      diff: false
+      no_log: true
       when: not (wireguard_dry_run | default(false) | bool)
 
     - name: Enable and start WireGuard service
@@ -129,6 +164,7 @@
     - name: Configure host firewall (UFW)
       ansible.builtin.include_role:
         name: firewall
+      when: not (wireguard_dry_run | default(false) | bool)
 
     # Flush handlers to ensure WireGuard service is restarted with new config
     - name: Flush handlers to apply WireGuard configuration

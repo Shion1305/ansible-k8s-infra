@@ -14,7 +14,7 @@ help:
   @echo "  just deploy-regen     - Deploy with WireGuard key regeneration (all hosts)"
   @echo "  just dry-run [host]   - Preview WireGuard configuration changes (no actual changes)"
   @echo "  just reset            - Reset the entire cluster (WARNING: destructive)"
-  @echo "  just clean            - Clean up CNI bridges and restart services"
+  @echo "  just clean <host>     - Clean CNI bridges on one worker"
   @echo "  just lint             - Validate all playbooks with ansible-lint"
   @echo "  just test             - Run Python tests for filter plugins"
   @echo ""
@@ -25,7 +25,7 @@ help:
   @echo "  just dry-run          # Preview WireGuard config changes for all hosts"
   @echo "  just dry-run cm4      # Preview WireGuard config changes for cm4 only"
   @echo "  just reset            # Destroy everything and reset to clean state"
-  @echo "  just clean            # Clean CNI interfaces"
+  @echo "  just clean cm4        # Clean CNI interfaces on cm4"
   @echo "  just lint             # Check playbook syntax"
   @echo "  just test             # Run filter plugin tests"
 
@@ -96,9 +96,9 @@ reset:
   fi
 
 # Clean up CNI interfaces and restart services
-clean:
+clean host:
   @echo "Cleaning CNI interfaces and restarting services..."
-  uv run ansible-playbook -i inventory.yml maintenance.yml --tags=clean-cni
+  uv run ansible-playbook -i inventory.yml maintenance.yml --tags=clean-cni --limit="{{host}}"
   @echo "✅ Cleanup complete"
 
 # Run ansible-lint on playbooks

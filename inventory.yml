@@ -2,6 +2,8 @@
 all:
   children:
     control_plane:
+      vars:
+        kubernetes_version: "1.36.8-1.1"
       hosts:
         k8s:
           ansible_host: k8s.shion1305.com
@@ -20,9 +22,10 @@ all:
     workers:
       hosts:
         cm4:
+          kubernetes_version: "1.36.8-1.1"
           ansible_host: cm4
           ansible_user: shion
-          ansible_ssh_private_key_file: ~/.ssh/credentials/rasp-cm4
+          ansible_ssh_private_key_file: ~/.ssh/credentials/shion1305
           wireguard_ip: 10.130.5.65
           wireguard_zone: home-static
           architecture: arm64
@@ -43,6 +46,7 @@ all:
           kubelet_eviction_hard: "memory.available<300Mi,nodefs.available<10%,imagefs.available<15%"
 
         s2204:
+          ssh_key_only_login: true
           ansible_host: s2204
           ansible_user: shion
           ansible_ssh_private_key_file: ~/.ssh/credentials/shion1305
@@ -61,6 +65,9 @@ all:
           kubelet_eviction_hard: "memory.available<500Mi,nodefs.available<10%,imagefs.available<15%"
 
         s2605:
+          ssh_key_only_login: true
+          tenstorrent_apt_repository: true
+          kubernetes_version: "1.36.8-1.1"
           ansible_host: s2605
           ansible_user: shion1305
           ansible_ssh_private_key_file: ~/.ssh/credentials/shion1305
@@ -68,6 +75,8 @@ all:
           wireguard_zone: home-static
           architecture: amd64
           wireguard_interface: wg0
+          # The cloud path passes 1380-byte IP packets but drops 1400 bytes.
+          wireguard_mtu: 1380
           has_ufw: true
           # Same home LAN as cm4/s2204 -> they peer directly (see cm4 for details).
           wireguard_direct_peer_group: home
@@ -77,24 +86,6 @@ all:
           kubelet_kube_reserved: "cpu=500m,memory=1Gi"
           kubelet_system_reserved: "cpu=500m,memory=1Gi"
           kubelet_eviction_hard: "memory.available<500Mi,nodefs.available<10%,imagefs.available<15%"
-
-        raspi5:
-          ansible_host: raspi5
-          ansible_user: shion
-          ansible_ssh_private_key_file: ~/.ssh/credentials/shion1305
-          wireguard_ip: 10.130.5.68
-          wireguard_zone: home-static
-          architecture: arm64
-          wireguard_interface: wg0
-          has_ufw: true
-          # Same home LAN as cm4/s2204/s2605 -> they peer directly (see cm4 for details).
-          wireguard_direct_peer_group: home
-          # raspi5's address on the shared home LAN (direct-tunnel endpoint).
-          wireguard_lan_endpoint: "192.168.40.17"
-          # Raspberry Pi 5, 4 vCPU / 8Gi: light reservation (mirrors cm4)
-          kubelet_kube_reserved: "cpu=250m,memory=512Mi"
-          kubelet_system_reserved: "cpu=250m,memory=512Mi"
-          kubelet_eviction_hard: "memory.available<300Mi,nodefs.available<10%,imagefs.available<15%"
 
         k8s-proxy:
           ansible_host: prox
@@ -112,7 +103,12 @@ all:
 
   vars:
     # Kubernetes configuration
-    kubernetes_version: "1.35.5-1.1"
+    kubernetes_version: "1.35.12-1.1"
+    cilium_chart_version: "1.20.6"
+    cilium_upgrade_path:
+      - "1.18.18"
+      - "1.19.12"
+      - "1.20.6"
     # apt repo channel (minor) derived from kubernetes_version, e.g. "v1.35".
     # Bumping kubernetes_version is enough; the channel follows automatically.
     kubernetes_apt_channel: "v{{ kubernetes_version.split('.')[0] }}.{{ kubernetes_version.split('.')[1] }}"

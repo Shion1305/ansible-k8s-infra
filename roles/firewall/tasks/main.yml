@@ -60,6 +60,9 @@
     - in
     - out
 
+- name: Allow Hubble peer traffic
+  ansible.builtin.import_tasks: hubble-peer.yml
+
 - name: Enable UFW firewall
   community.general.ufw:
     state: enabled

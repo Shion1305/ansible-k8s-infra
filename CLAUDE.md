@@ -11,7 +11,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - **Control Plane (k8s):** Oracle Cloud instance in Tokyo (ARM64)
 - **Worker Nodes:** Raspberry Pi CM4 (ARM64) and Ubuntu x86_64 VM
 
-**Core Technologies:** Ansible 2.19.0, Kubernetes 1.35.5, containerd 1.7.27, WireGuard, Cilium CNI
+**Core Technologies:** Ansible 2.19.0, Kubernetes 1.35.12, containerd 1.7.27, WireGuard, Cilium CNI
 
 ## Development Setup
 
@@ -26,7 +26,7 @@ just lint                       # Validate playbooks before first deployment
 ```bash
 just deploy                     # Deploy complete cluster (site.yml → verify.yml)
 just reset                      # Reset entire cluster (destructive, prompts for confirmation)
-just clean                      # Clean CNI bridges and restart services
+just clean <host>               # Clean CNI bridges on one worker
 just lint                       # Validate all playbooks with ansible-lint
 ```
 
@@ -64,7 +64,7 @@ uv run ansible-playbook -i inventory.yml troubleshoot.yml
 
 - **site.yml** (307 lines): Main deployment orchestration - runs sequentially through all setup phases
 - **verify.yml** (209 lines): Comprehensive cluster health verification
-- **maintenance.yml** (151 lines): Operational tasks (tagged: health-check, clean-cni, wireguard-check)
+- **maintenance.yml**: Operational tasks (tagged: health-check, clean-cni, wireguard-check)
 - **troubleshoot.yml** (146 lines): Diagnostic operations with multiple tags
 - **reset.yml** (169 lines): Cluster reset (destroys all data)
 - **test-standardized.yml**: Connectivity and health test suite
@@ -295,7 +295,7 @@ ansible all -i inventory.yml -a "journalctl -u kubelet --no-pager"    # View kub
 
 ```bash
 just fix-nodes                              # Restart kubelet and verify
-# Or manually: just clean && just deploy workers
+# Or manually: just clean <host> && just deploy <host>
 ```
 
 ## File Structure Summary

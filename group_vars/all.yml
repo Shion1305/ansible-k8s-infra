@@ -25,3 +25,7 @@ kubernetes_control_plane_ports:
 kubernetes_worker_ports:
   - { port: "10250", proto: tcp, comment: "Kubernetes kubelet" }
   - { port: "30000:32767", proto: tcp, comment: "Kubernetes NodePort services" }
+
+# Keep retired peers out of incremental hub renders.
+wireguard_retired_peer_prefixes:
+  - "10.130.5.68/32"

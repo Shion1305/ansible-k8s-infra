@@ -1,0 +1,49 @@
+---
+ipam:
+  mode: kubernetes
+
+k8sServiceHost: k8s.shion1305.com
+k8sServicePort: 6443
+
+kubeProxyReplacement: true
+
+routingMode: tunnel
+tunnelProtocol: vxlan
+
+ipv4:
+  enabled: true
+ipv6:
+  enabled: false
+
+bpf:
+  masquerade: true
+
+operator:
+  replicas: 1
+
+hubble:
+  enabled: true
+  tls:
+    auto:
+      enabled: false
+    server:
+      existingSecret: hubble-server-certs
+  relay:
+    enabled: true
+    tls:
+      client:
+        existingSecret: hubble-relay-client-certs
+  ui:
+    enabled: false
+
+cni:
+  exclusive: true
+
+policyEnforcementMode: default
+
+# TLS interception is unused. Keep Secret reads scoped to the policy-secret
+# namespace and disable the operator sync that requires cluster-wide reads.
+tls:
+  readSecretsOnlyFromSecretsNamespace: true
+  secretSync:
+    enabled: false

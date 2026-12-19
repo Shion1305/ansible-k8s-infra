@@ -1,13 +1,22 @@
 ---
 # Kubernetes Cluster Maintenance Operations
-# This playbook provides common maintenance tasks
+# Health checks run by default. CNI cleanup requires an explicit tag and host limit.
 
 - name: Clean CNI Bridge Interfaces
   hosts: workers
   become: true
   gather_facts: false
 
+  tags:
+    - never
+    - clean-cni
+
   tasks:
+    - name: Require a single worker for CNI cleanup
+      ansible.builtin.assert:
+        that: ansible_play_hosts_all | length == 1
+        fail_msg: Pass --limit with one inventory worker before cleaning its CNI state.
+
     - name: Stop kubelet service
       ansible.builtin.systemd:
         name: kubelet
@@ -37,15 +46,12 @@
   become: true
   gather_facts: false
 
+  tags: wireguard-check
+
   tasks:
     - name: Check WireGuard interface status
-      ansible.builtin.command: wg show {{ wireguard_interface }}
-      register: wg_status
+      ansible.builtin.command: wg show {{ wireguard_interface }} listen-port
       changed_when: false
-
-    - name: Display WireGuard status
-      ansible.builtin.debug:
-        msg: "{{ wg_status.stdout_lines }}"
 
     - name: Test WireGuard connectivity to control plane
       ansible.builtin.command: ping -c 3 {{ hostvars[groups['control_plane'][0]]['wireguard_ip'] }}
@@ -100,6 +106,8 @@
   become: false
   gather_facts: false
 
+  tags: health-check
+
   tasks:
     - name: Check cluster nodes
       ansible.builtin.command: kubectl get nodes -o wide
@@ -128,81 +136,118 @@
           === CILIUM PODS ===
           {{ cilium_pods.stdout }}
 
-- name: Update Cluster Components
+- name: Reject the retired package update operation
+  hosts: all
+  gather_facts: false
+  tags:
+    - never
+    - update
+
+  tasks:
+    - name: Direct operators to the kubeadm maintenance procedure
+      ansible.builtin.fail:
+        msg: Follow docs/CLUSTER_MAINTENANCE.md for the ordered kubeadm upgrade procedure.
+      run_once: true
+
+- name: Protect the WireGuard configuration directory
   hosts: all
   become: true
   gather_facts: false
+  tags:
+    - never
+    - wireguard-permissions
 
   tasks:
-    - name: Update package cache
-      ansible.builtin.apt:
-        update_cache: true
-        cache_valid_time: 3600
-        lock_timeout: "{{ apt_lock_timeout | default(300) }}"
-      register: maintenance_apt_cache
-      until: maintenance_apt_cache is succeeded
-      retries: 3
-      delay: 10
-      when: ansible_os_family == "Debian"
+    - name: Apply WireGuard directory permissions
+      ansible.builtin.import_tasks: roles/wireguard/tasks/protect_config_directory.yml
 
-    - name: Unhold Kubernetes packages before upgrade
-      ansible.builtin.dpkg_selections:
-        name: "{{ item }}"
-        selection: install
-      loop:
-        - kubelet
-        - kubeadm
-        - kubectl
-      when: ansible_os_family == "Debian"
-
-    - name: Upgrade Kubernetes packages
-      ansible.builtin.apt:
-        name:
-          - kubelet
-          - kubeadm
-          - kubectl
-        state: latest # noqa: package-latest - intentional: this task's job is to upgrade
-        lock_timeout: "{{ apt_lock_timeout | default(300) }}"
-      register: maintenance_apt_upgrade
-      until: maintenance_apt_upgrade is succeeded
-      retries: 3
-      delay: 10
-      when: ansible_os_family == "Debian"
-
-    - name: Re-hold Kubernetes packages after upgrade
-      ansible.builtin.dpkg_selections:
-        name: "{{ item }}"
-        selection: hold
-      loop:
-        - kubelet
-        - kubeadm
-        - kubectl
-      when: ansible_os_family == "Debian"
-
-- name: Restart Cluster Services
+- name: Allow Hubble peer traffic
   hosts: all
   become: true
   gather_facts: false
-  serial: 1
+  tags:
+    - never
+    - hubble-peer-firewall
 
   tasks:
-    - name: Restart containerd
-      ansible.builtin.systemd:
-        name: containerd
-        state: restarted
+    - name: Apply the Hubble peer firewall rule
+      ansible.builtin.import_role:
+        name: firewall
+        tasks_from: hubble-peer.yml
 
-    - name: Restart kubelet
-      ansible.builtin.systemd:
-        name: kubelet
-        state: restarted
+- name: Refresh the Tenstorrent APT signing key and index
+  hosts: all
+  become: true
+  gather_facts: true
+  tags:
+    - never
+    - tenstorrent-apt
 
-    - name: Wait for node to be ready
-      ansible.builtin.command: kubectl get node {{ ansible_hostname }} -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}'
-      register: node_ready
-      until: node_ready.stdout == "True"
-      retries: 30
-      delay: 10
-      delegate_to: "{{ groups['control_plane'][0] }}"
-      become: false
+  tasks:
+    - name: Repair the signed Tenstorrent APT source
+      when: tenstorrent_apt_repository | default(false) | bool
+      block:
+        - name: Configure Tenstorrent APT
+          ansible.builtin.import_tasks: roles/common/tasks/tenstorrent_apt.yml
+
+        - name: Refresh package indexes using authenticated repositories
+          ansible.builtin.apt:
+            update_cache: true
+            lock_timeout: "{{ apt_lock_timeout }}"
+
+- name: Disable password-based SSH on selected hosts
+  hosts: all
+  become: true
+  gather_facts: false
+  tags:
+    - never
+    - ssh-key-only
+
+  tasks:
+    - name: Enforce key-only SSH
+      ansible.builtin.import_role:
+        name: common
+        tasks_from: ssh_key_only.yml
+      when: ssh_key_only_login | default(false) | bool
+
+- name: Retire the redundant control-plane Certbot timer
+  hosts: control_plane
+  become: true
+  gather_facts: false
+  tags:
+    - never
+    - retire-legacy-certbot
+
+  tasks:
+    - name: Identify the local Certbot renewal configurations
+      ansible.builtin.find:
+        paths: /etc/letsencrypt/renewal
+        patterns: "*.conf"
+        file_type: file
+      register: maintenance_certbot_renewals
+
+    - name: Require that local renewals only cover the two Gateway hostnames
+      ansible.builtin.assert:
+        that: >-
+          maintenance_certbot_renewals.files | map(attribute='path') | map('basename')
+          | difference(['github-readme-stats.shion.dev.conf', 'k.shion1305.com.conf'])
+          | length == 0
+
+    - name: Stop retrying the obsolete local certificate renewals
+      ansible.builtin.systemd:
+        name: certbot.timer
+        enabled: false
+        state: stopped
+
+    # The systemd module has no read-only failure-state or reset-failed operation.
+    - name: Check for the old Certbot renewal failure  # noqa: command-instead-of-module
+      ansible.builtin.command: systemctl is-failed certbot.service
+      register: maintenance_certbot_failure
+      check_mode: false
       changed_when: false
-      when: inventory_hostname in groups['control_plane']
+      failed_when: maintenance_certbot_failure.rc not in [0, 1]
+
+    - name: Clear the old Certbot renewal failure
+      ansible.builtin.command: systemctl reset-failed certbot.service
+      when: maintenance_certbot_failure.rc == 0
+      changed_when: true
