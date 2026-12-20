@@ -1,0 +1,14 @@
+---
+- name: Apply Ansible-managed kubelet arguments to the selected worker
+  hosts: s2204
+  gather_facts: false
+  become: true
+  tasks:
+    - name: Require an explicit inventory limit
+      ansible.builtin.assert:
+        that: ansible_limit | default('') == inventory_hostname
+
+    - name: Apply the Kubernetes role's kubelet settings
+      ansible.builtin.include_role:
+        name: kubernetes
+        tasks_from: kubelet-args.yml

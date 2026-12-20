@@ -3,4 +3,7 @@
   ansible.builtin.import_playbook: playbooks/runtime-sensor-pilot-node.yml
   vars:
     runtime_sensor: falco
+    runtime_sensor_pilot_nodes:
+      s2605: shion-ubuntu-2605
+      s2204: shion-ubuntu-2505
     runtime_sensor_pilot_action: "{{ falco_pilot_action | default('preflight') }}"

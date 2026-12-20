@@ -63,6 +63,7 @@ all:
           kubelet_kube_reserved: "cpu=500m,memory=1Gi"
           kubelet_system_reserved: "cpu=500m,memory=1Gi"
           kubelet_eviction_hard: "memory.available<500Mi,nodefs.available<10%,imagefs.available<15%"
+          kubelet_max_pods: 120
 
         s2605:
           ssh_key_only_login: true
