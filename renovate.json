@@ -17,7 +17,9 @@
     {
       "customType": "regex",
       "description": "Kubernetes package version (inventory.yml). Rewrites only the upstream X.Y.Z; the Debian package revision suffix (e.g. -1.1) is preserved verbatim because apt install needs an exact version string.",
-      "fileMatch": ["^inventory\\.yml$"],
+      "managerFilePatterns": [
+        "/^inventory\\.yml$/"
+      ],
       "matchStrings": [
         "kubernetes_version:\\s*\"(?<currentValue>\\d+\\.\\d+\\.\\d+)-[\\d.]+\""
       ],
@@ -29,7 +31,9 @@
     {
       "customType": "regex",
       "description": "CNI plugins release tag (inventory.yml). Keeps the leading v (used verbatim in the download URL).",
-      "fileMatch": ["^inventory\\.yml$"],
+      "managerFilePatterns": [
+        "/^inventory\\.yml$/"
+      ],
       "matchStrings": [
         "cni_version:\\s*(?<currentValue>v\\d+\\.\\d+\\.\\d+)"
       ],
@@ -40,7 +44,9 @@
     {
       "customType": "regex",
       "description": "aqua.yaml: registry ref (annotated with # renovate: depName=...) and owner/repo@version packages.",
-      "fileMatch": ["^aqua\\.yaml$"],
+      "managerFilePatterns": [
+        "/^aqua\\.yaml$/"
+      ],
       "matchStrings": [
         "ref:\\s*(?<currentValue>\\S+)\\s*#\\s*renovate:\\s*depName=(?<depName>\\S+)",
         "-\\s*name:\\s*(?<depName>[^@\\s]+)@(?<currentValue>\\S+)"
