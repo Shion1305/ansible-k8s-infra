@@ -1,0 +1,46 @@
+"""Exercise the December storage incident without touching a block device."""
+
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import check_s2605_storage as storage  # noqa: E402
+
+
+def test_replayed_timeout_and_controller_reset_are_separate():
+    lines = """
+[10137.359485] nvme nvme0: I/O tag 19 (7013) opcode 0x1 (I/O Cmd) QID 3 timeout, aborting req_op:WRITE(1) size:262144
+[10167.817931] nvme nvme0: I/O tag 19 (7013) opcode 0x1 (I/O Cmd) QID 3 timeout, reset controller
+[10167.819000] nvme nvme0: Abort status: 0x0
+[10168.819000] nvme nvme1: I/O tag 3 timeout, reset controller
+"""
+    assert storage.events(lines, 0) == {"timeouts": 1, "resets": 1, "errors": 0}
+    assert storage.events(lines, 10150)["resets"] == 1
+    assert not any(storage.events(lines, 10170).values())
+    assert storage.events("[10180.0] EXT4-fs error (device nvme0n1p2): journal aborted", 0)["errors"] == 1
+
+
+def test_idle_is_distinct_from_low_latency():
+    assert storage.rate([0]*11, [0]*11)["write_await_ms"] is None
+    values = [0]*11
+    values[4:8] = [4, 0, 2048, 10000]
+    assert storage.rate([0]*11, values) == {"written_mib": 1, "write_await_ms": 2500}
+
+
+@pytest.mark.parametrize("bad", [
+    {"host": "shion-ubuntu-2505"}, {"device": "/dev/sda1"}, {"model": "different"},
+    {"fstype": "xfs"}, {"options": "ro,relatime"}, {"controller": "resetting"},
+    {"fs_errors": 1}, {"critical_warning": 2}, {"media_errors": 1},
+])
+def test_trim_fails_closed(bad):
+    state = dict(host="shion-ubuntu-2605", device="/dev/nvme0n1p2", model="SPCC M.2 PCIe SSD",
+                 fstype="ext4", options="rw,relatime", controller="live", fs_errors=0,
+                 critical_warning=0, media_errors=0)
+    calls = []
+    with pytest.raises(RuntimeError):
+        storage.trim(state | bad, calls.append)
+    assert not calls
+    storage.trim(state, calls.append)
+    assert calls == [["/usr/bin/ionice", "-c", "3", "/usr/sbin/fstrim", "-v", "-m", "1M", "/"]]
