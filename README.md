@@ -283,6 +283,9 @@ direct peers and restart WireGuard even though the inventory now records 1380.
 
 ### s2605 local GARM workspace disk
 
+For NVMe write stalls, see the [S2605 storage check and recovery procedure](docs/S2605_STORAGE.md).
+It includes an optional root filesystem trim and the December 2026 incident findings.
+
 `prepare-s2605-garm-workspaces.yml` prepares only the physical SATA SSD with
 by-id path `ata-WDC_WDS500G2B0A-00SM50_200391450101` for ephemeral runner
 workspaces. It is separate from `site.yml` and leaves the NVMe root disk,

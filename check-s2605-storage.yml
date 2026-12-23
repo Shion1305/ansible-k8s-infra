@@ -1,0 +1,36 @@
+---
+- name: Check s2605 storage and optionally trim unused ext4 root blocks
+  hosts: s2605
+  gather_facts: true
+  become: true
+  tasks:
+    - name: Require the expected inventory and live host
+      ansible.builtin.assert:
+        that:
+          - inventory_hostname == 's2605'
+          - ansible_play_hosts_all == ['s2605']
+          - ansible_facts['hostname'] == 'shion-ubuntu-2605'
+
+    - name: Preview storage without changes
+      ansible.builtin.script: scripts/check_s2605_storage.py
+      register: storage_preview
+      check_mode: false
+      changed_when: false
+
+    - name: Show storage observations
+      ansible.builtin.debug:
+        msg: "{{ storage_preview.stdout | from_json }}"
+
+    - name: Trim unused root blocks and check the result
+      when:
+        - s2605_trim_root | default(false) | bool
+        - not ansible_check_mode
+      block:
+        - name: Verify the device again and trim only the mounted root filesystem
+          ansible.builtin.script: scripts/check_s2605_storage.py --trim-root
+          register: storage_trim
+          changed_when: "'trim_result' in storage_trim.stdout"
+
+        - name: Show trim and immediate observations
+          ansible.builtin.debug:
+            msg: "{{ storage_trim.stdout | from_json }}"
