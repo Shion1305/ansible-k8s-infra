@@ -20,9 +20,13 @@ def events(lines, since):
         match = re.match(r"^\[\s*([0-9.]+)\]", line)
         if not match or float(match[1]) < since:
             continue
-        if "nvme nvme0:" in line and "timeout" in line:
-            counts["resets" if "reset controller" in line else "timeouts"] += 1
-        elif re.search(r"EXT4-fs error.*nvme0n1p2|I/O error, dev nvme0n1\b|I/O error on dev nvme0n1p2", line):
+        if "nvme nvme0:" in line and re.search(
+                r"\b(?:reset(?:ting)? (?:the )?controller|controller reset|will reset|controller is down)\b",
+                line, re.IGNORECASE):
+            counts["resets"] += 1
+        elif "nvme nvme0:" in line and "timeout" in line:
+            counts["timeouts"] += 1
+        elif re.search(r"EXT4-fs error.*nvme0n1p2\b|I/O error,? (?:on )?dev nvme0n1(?:p2)?\b", line):
             counts["errors"] += 1
     return counts
 

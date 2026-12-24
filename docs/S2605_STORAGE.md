@@ -23,7 +23,9 @@ The check reads the live root mount, controller and SMART status, ext4 error
 counter, kernel ring buffer and five seconds of Linux block statistics. It needs
 the host's existing smartmontools and util-linux. `retained_events` counts events
 still in the ring buffer. `new_events` counts those since the probe started.
-A repeat timeout that requests a controller reset counts as a reset. The probe
+A repeat timeout that requests a controller reset counts as a reset. A
+standalone reset message also counts. The totals count messages, so several
+messages about one incident may be included. The probe
 exits with an error on any new counted event. A null write latency means no
 writes completed. A short quiet sample cannot certify the disk.
 
