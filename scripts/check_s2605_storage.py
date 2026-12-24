@@ -20,9 +20,13 @@ def events(lines, since):
         match = re.match(r"^\[\s*([0-9.]+)\]", line)
         if not match or float(match[1]) < since:
             continue
-        if "nvme nvme0:" in line and "timeout" in line:
-            counts["resets" if "reset controller" in line else "timeouts"] += 1
-        elif re.search(r"EXT4-fs error.*nvme0n1p2|I/O error, dev nvme0n1\b|I/O error on dev nvme0n1p2", line):
+        if "nvme nvme0:" in line and re.search(
+                r"\b(?:reset(?:ting)? (?:the )?controller|controller reset|will reset|controller is down)\b",
+                line, re.IGNORECASE):
+            counts["resets"] += 1
+        elif "nvme nvme0:" in line and "timeout" in line:
+            counts["timeouts"] += 1
+        elif re.search(r"EXT4-fs error.*nvme0n1p2\b|I/O error,? (?:on )?dev nvme0n1(?:p2)?\b", line):
             counts["errors"] += 1
     return counts
 
@@ -59,6 +63,7 @@ def trim(state, invoke):
         host="shion-ubuntu-2605", device="/dev/nvme0n1p2", fstype="ext4",
         model="SPCC M.2 PCIe SSD", controller="live",
         fs_errors=0, critical_warning=0, media_errors=0,
+        retained_events={"timeouts": 0, "resets": 0, "errors": 0},
     )
     if ("rw" not in state["options"].split(",")
             or any(state.get(k) != v for k, v in expected.items())):
@@ -73,6 +78,12 @@ def main():
     start = time.monotonic()
     report = inspect()
     if args.trim_root:
+        # A reset can return the controller to "live" with clean SMART counters.
+        # Check the kernel again here, independently of any Ansible preview.
+        kernel = run(["dmesg", "--color=never"])
+        if not re.search(r"^\[\s*\d+(?:\.\d+)?\]", kernel, re.MULTILINE):
+            raise RuntimeError("No kernel history available. Refusing TRIM.")
+        report["retained_events"] = events(kernel, 0)
         report["trim_result"] = trim(report, run)
     samples = []
     for disk in ("nvme0n1", "sda"):
