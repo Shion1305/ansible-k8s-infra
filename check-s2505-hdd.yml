@@ -1,0 +1,50 @@
+---
+- name: Check the S2505 Longhorn HDD and optionally try one runtime link policy
+  hosts: s2204
+  gather_facts: true
+  become: true
+  tasks:
+    - name: Require the expected inventory and live host
+      ansible.builtin.assert:
+        that:
+          - inventory_hostname == 's2204'
+          - ansible_play_hosts_all == ['s2204']
+          - ansible_facts['hostname'] == 'shion-ubuntu-2505'
+          - s2505_link_mode | default('inspect') in ['inspect', 'trial', 'restore']
+
+    - name: Inspect the dedicated SATA port and read drive counters
+      ansible.builtin.script: scripts/check_s2505_hdd.py
+      register: s2505_preview
+      check_mode: false
+      changed_when: false
+
+    - name: Show the current SATA state
+      ansible.builtin.debug:
+        msg: "{{ s2505_preview.stdout | from_json }}"
+
+    - name: Run the requested runtime change after checking Longhorn from the controller
+      when: s2505_link_mode | default('inspect') != 'inspect'
+      block:
+        - name: Require healthy Longhorn attachments and a ready physical disk
+          ansible.builtin.command:
+            argv:
+              - "{{ ansible_playbook_python }}"
+              - "{{ playbook_dir }}/scripts/check_s2505_hdd.py"
+              - --cluster-ready
+          delegate_to: localhost
+          become: false
+          check_mode: false
+          changed_when: false
+
+        - name: Recheck disk identity and apply the selected link setting
+          ansible.builtin.script:
+            cmd: >-
+              scripts/check_s2505_hdd.py {{ '--trial' if s2505_link_mode == 'trial' else '--restore' }}
+          when: not ansible_check_mode
+          register: s2505_result
+          changed_when: (s2505_result.stdout | from_json).changed
+
+        - name: Show the result of the link test
+          ansible.builtin.debug:
+            msg: "{{ s2505_result.stdout | from_json }}"
+          when: not ansible_check_mode
