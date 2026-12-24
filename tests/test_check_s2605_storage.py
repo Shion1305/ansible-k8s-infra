@@ -33,14 +33,49 @@ def test_idle_is_distinct_from_low_latency():
     {"host": "shion-ubuntu-2505"}, {"device": "/dev/sda1"}, {"model": "different"},
     {"fstype": "xfs"}, {"options": "ro,relatime"}, {"controller": "resetting"},
     {"fs_errors": 1}, {"critical_warning": 2}, {"media_errors": 1},
+    {"retained_events": {"timeouts": 1, "resets": 0, "errors": 0}},
+    {"retained_events": {"timeouts": 0, "resets": 1, "errors": 0}},
+    {"retained_events": {"timeouts": 0, "resets": 0, "errors": 1}},
+    {"retained_events": {}}, {"retained_events": None},
 ])
 def test_trim_fails_closed(bad):
     state = dict(host="shion-ubuntu-2605", device="/dev/nvme0n1p2", model="SPCC M.2 PCIe SSD",
                  fstype="ext4", options="rw,relatime", controller="live", fs_errors=0,
-                 critical_warning=0, media_errors=0)
+                 critical_warning=0, media_errors=0,
+                 retained_events={"timeouts": 0, "resets": 0, "errors": 0})
     calls = []
     with pytest.raises(RuntimeError):
         storage.trim(state | bad, calls.append)
     assert not calls
     storage.trim(state, calls.append)
     assert calls == [["/usr/bin/ionice", "-c", "3", "/usr/sbin/fstrim", "-v", "-m", "1M", "/"]]
+
+
+def test_probe_checks_history_before_any_discard(monkeypatch):
+    calls = []
+
+    def fake_run(args):
+        calls.append(args)
+        assert args[0] == "dmesg"
+        return "[10167.817931] nvme nvme0: I/O tag 1 timeout, reset controller"
+
+    def refuse(state, invoke):
+        assert state["retained_events"] == {"timeouts": 0, "resets": 1, "errors": 0}
+        raise RuntimeError("refused")
+
+    monkeypatch.setattr(storage, "inspect", lambda: {})
+    monkeypatch.setattr(storage, "run", fake_run)
+    monkeypatch.setattr(storage, "trim", refuse)
+    monkeypatch.setattr(sys, "argv", ["probe", "--trim-root"])
+    with pytest.raises(RuntimeError, match="refused"):
+        storage.main()
+    assert calls == [["dmesg", "--color=never"]]
+
+
+@pytest.mark.parametrize("history", ["", "kernel messages unavailable"])
+def test_trim_requires_a_readable_kernel_history(monkeypatch, history):
+    monkeypatch.setattr(storage, "inspect", lambda: {})
+    monkeypatch.setattr(storage, "run", lambda args: history)
+    monkeypatch.setattr(sys, "argv", ["probe", "--trim-root"])
+    with pytest.raises(RuntimeError, match="No kernel history"):
+        storage.main()

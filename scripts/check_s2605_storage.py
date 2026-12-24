@@ -59,6 +59,7 @@ def trim(state, invoke):
         host="shion-ubuntu-2605", device="/dev/nvme0n1p2", fstype="ext4",
         model="SPCC M.2 PCIe SSD", controller="live",
         fs_errors=0, critical_warning=0, media_errors=0,
+        retained_events={"timeouts": 0, "resets": 0, "errors": 0},
     )
     if ("rw" not in state["options"].split(",")
             or any(state.get(k) != v for k, v in expected.items())):
@@ -73,6 +74,12 @@ def main():
     start = time.monotonic()
     report = inspect()
     if args.trim_root:
+        # A reset can return the controller to "live" with clean SMART counters.
+        # Check the kernel again here, independently of any Ansible preview.
+        kernel = run(["dmesg", "--color=never"])
+        if not re.search(r"^\[\s*\d+(?:\.\d+)?\]", kernel, re.MULTILINE):
+            raise RuntimeError("No kernel history available. Refusing TRIM.")
+        report["retained_events"] = events(kernel, 0)
         report["trim_result"] = trim(report, run)
     samples = []
     for disk in ("nvme0n1", "sda"):

@@ -6,6 +6,9 @@ for the OS, kubelet, logs and image layers. The [workspace playbook](../prepare-
 manages the SATA mount. Runner pod placement and claims belong in
 [k8s-GitOps](https://github.com/Shion1305/k8s-GitOps/tree/main/garm-workspaces).
 A generic root-backed `emptyDir` still consumes space on the system disk.
+The [2605 provider and runner release](https://github.com/Shion1305/k8s-GitOps/tree/main/github-actions-runner)
+are managed in GitOps. Check the actual pool, Pod, claim and tool paths. A
+specific image alone does not select this storage.
 
 ## Check before changing anything
 
@@ -42,17 +45,22 @@ for the relevant pod UID to identify writers without collecting job contents.
 
 ## One-time recovery on the verified root mount
 
-Check that recovery copies are current. Escalate to maintenance if there are
-media errors, a read-only mount, an active controller reset or filesystem errors.
-With the controller live and a healthy ext4 mount, an operator can run the same
-low-priority free-space trim used in the December incident.
+Check that recovery copies are current. Escalate to maintenance for media
+errors, a read-only mount, a controller reset, a timeout or filesystem errors.
+The December incident recurred. Do not repeat manual TRIM on the affected
+installation as a remedy for a stalled controller. The explicit operation
+below is for maintenance of a verified healthy root device.
 
 ```bash
 uv run ansible-playbook -i inventory.yml check-s2605-storage.yml -e s2605_trim_root=true
 ```
 
-The optional step checks the hostname, root mount, exact model, controller and
-health counters again. It invokes `ionice -c 3 fstrim -v -m 1M /` only.
+The optional step checks the hostname, root mount, exact model, controller,
+health counters and retained kernel events immediately before invoking
+`ionice -c 3 fstrim -v -m 1M /`. A retained controller timeout, reset or
+filesystem error blocks the operation even when SMART is clear. Empty or
+unreadable kernel output also blocks it. Check the persistent boot journal
+separately. A short ring buffer or a reboot can hide earlier events.
 Check mode skips it. No partitioning, formatting, application data removal,
 queue tuning or timer changes are part of this playbook. The default weekly
 timer remains enabled. [The fstrim manual](https://man7.org/linux/man-pages/man8/fstrim.8.html)
@@ -89,3 +97,30 @@ The most useful lead is internal SSD free-block reclamation under write churn.
 The timing and recovery support that hypothesis. They do not establish the
 controller's internal state. Background load varied and a short test can fit
 in cache. The previous weekly trim had completed on 21 December.
+
+### Recurrence and workload isolation
+
+Six further timed-out writes and a second controller reset took the retained
+boot totals to 30 and two by 11:02. During the recurrence a second manual
+trim was stopped. Its completion and benefit are unknown. Clean media and
+ext4 counters, normal temperature and a live controller after reset did
+not rule out further stalls under even moderate write traffic. The root
+device, controller, firmware and host path still require maintenance review.
+
+On one repository's AMD64 pool, the 2605 provider mounted the SATA
+workspace at `/runner`. The checkout, `RUNNER_TEMP` and tool cache were
+there, but the initial Python cache restore wrote about 1 GiB under the
+container home directory. Explicitly align tool installation, restore,
+save and build paths. Check the actual environment selected by the action.
+At one sample during a corrected Python run, its container's cgroup v2
+`io.stat` showed 4,824,420,352 bytes written on SATA and 118,784 bytes
+on the root NVMe. This is a per-container snapshot. It excludes image
+pulls, runtime and node logs, and activity in other Pods.
+
+An image pull and verification on the same node at 16:09–16:11 coincided
+with roughly 4 GiB of node-wide NVMe writes. No new timeout or reset was
+observed through 16:11. A five-second observation showed zero media and
+filesystem errors and the same 30 timeouts and two resets. Use immutable
+images with `IfNotPresent` on this provider. Measure root and workspace
+traffic separately through ordinary builds, cleanup and image changes.
+Movement of CI writes alone does not establish durable NVMe recovery.
