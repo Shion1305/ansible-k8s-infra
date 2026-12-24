@@ -284,6 +284,7 @@ direct peers and restart WireGuard even though the inventory now records 1380.
 ### s2605 local GARM workspace disk
 
 For NVMe write stalls, see the [S2605 storage check and recovery procedure](docs/S2605_STORAGE.md).
+For the separate Longhorn HDD path, see the [S2505 SATA reset investigation](docs/S2505_HDD.md).
 It includes an optional root filesystem trim and the December 2026 incident findings.
 
 `prepare-s2605-garm-workspaces.yml` prepares only the physical SATA SSD with
